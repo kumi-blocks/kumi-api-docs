@@ -1,0 +1,48 @@
+product:
+  title: Kumi API
+  version: 1.0.0
+  description: |
+    Kumi is a modular core-banking platform. Each block (Kura ledger first) owns its contract in
+    its service repository; this document is assembled from the released version of each block.
+
+    All errors are `application/problem+json` (RFC 9457). Decide by `code`, never by `title` or
+    `detail`. Every code is listed in the error catalog, and each operation lists the codes it can
+    return in `x-kumi-error-codes`.
+  servers:
+    - url: https://api.kumi.dev
+      description: Provisional gateway host
+  security:
+    - bearerAuth: []
+
+blocks:
+  - name: platform
+    service: kumi-core
+    source: libs/kumi-core
+    version: 0.1.0
+    errors: errors.yaml
+  - name: kura
+    service: core-kura
+    source: services/core-kura
+    version: 0.1.0
+    openapi:
+      - api/openapi/kura-ledger.v1.yaml
+    errors: api/errors.yaml
+  - name: hashira
+    service: platform-hashira
+    source: services/platform-hashira
+    version: 0.1.0
+    openapi:
+      - api/openapi/hashira-tenants.v1.yaml
+    errors: api/errors.yaml
+  - name: kagi
+    service: platform-kagi
+    source: services/platform-kagi
+    version: 0.1.0
+    openapi:
+      - api/openapi/kagi-identity.v1.yaml
+    errors: api/errors.yaml
+  - name: torii
+    service: edge-torii
+    source: services/edge-torii
+    version: 0.1.0
+    errors: api/errors.yaml

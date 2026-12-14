@@ -1,0 +1,11 @@
+openapi: 3.1.0
+info:
+  title: Shadow block used by make test
+  version: 1.0.0
+paths:
+  /v1/shadows:
+    post:
+      operationId: createLedger
+      responses:
+        "204":
+          description: Created
