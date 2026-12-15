@@ -19,3 +19,7 @@ prefixes:
     owner: torii
     team: "@kumi/edge"
     description: Torii edge codes (gateway limits answered by Envoy, such as the request body size).
+  NAGARE:
+    owner: nagare
+    team: "@kumi/nagare"
+    description: Nagare streaming codes (webhook subscriptions and deliveries).
