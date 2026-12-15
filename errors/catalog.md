@@ -55,7 +55,7 @@ Owner: platform. Source: `kumi-core` 0.1.0.
 
 Kura ledger codes (catalog, transactions, holds, balances).
 
-Owner: kura. Source: `core-kura` 0.1.0.
+Owner: kura. Source: `core-kura` 0.2.0.
 
 | Code | Name | HTTP | gRPC | Title | Operations |
 |---|---|---|---|---|---|

@@ -23,7 +23,7 @@ blocks:
   - name: kura
     service: core-kura
     source: services/core-kura
-    version: 0.1.0
+    version: 0.2.0
     openapi:
       - api/openapi/kura-ledger.v1.yaml
     errors: api/errors.yaml

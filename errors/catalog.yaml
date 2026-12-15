@@ -3,7 +3,7 @@ prefixes:
   - {prefix: HASHIRA, owner: hashira, team: '@kumi/hashira', service: platform-hashira, version: 0.1.0, source: services/platform-hashira/api/errors.yaml}
   - {prefix: KAGI, owner: kagi, team: '@kumi/kagi', service: platform-kagi, version: 0.1.0, source: services/platform-kagi/api/errors.yaml}
   - {prefix: KUMI, owner: platform, team: '@kumi/platform', service: kumi-core, version: 0.1.0, source: libs/kumi-core/errors.yaml}
-  - {prefix: KURA, owner: kura, team: '@kumi/kura', service: core-kura, version: 0.1.0, source: services/core-kura/api/errors.yaml}
+  - {prefix: KURA, owner: kura, team: '@kumi/kura', service: core-kura, version: 0.2.0, source: services/core-kura/api/errors.yaml}
   - {prefix: TORII, owner: torii, team: '@kumi/edge', service: edge-torii, version: 0.1.0, source: services/edge-torii/api/errors.yaml}
 errors:
   - {code: HASHIRA-0001, name: placement_in_use, status: 409, grpc: 6, title: "Placement in use", owner: hashira, operations: [createTenant, updateTenantEntitlements]}

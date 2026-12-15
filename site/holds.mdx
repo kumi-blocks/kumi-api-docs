@@ -74,14 +74,14 @@ A captura lança uma transação (`type: hold_commit`) e encerra o hold. Ela pod
 
 ## Expiração automática
 
-Um hold `pending` com `expires_at` é cancelado pelo Kura cerca de 5 segundos depois do prazo, sem nenhuma chamada sua:
+Um hold `pending` com `expires_at` é cancelado pelo Kura sem nenhuma chamada sua, normalmente poucos segundos depois do prazo:
 
 - o valor volta para o disponível;
 - o hold fica `canceled`, com `cancel_reason: expired`;
-- capturar ou cancelar um hold vencido responde [`KURA-0003`](/erros/catalogo), mesmo que a expiração automática ainda não tenha passado.
+- a partir de `expires_at`, capturar ou cancelar o hold responde [`KURA-0003`](/erros/catalogo), mesmo que a expiração automática ainda não tenha acontecido.
 
-Para saber se um hold venceu, leia o hold e olhe o `status` e o `cancel_reason`. Capture antes do prazo. Se o seu fluxo pode demorar, mande um `expires_at` maior.
+Para saber se um hold venceu, leia o hold e olhe o `status` e o `cancel_reason`. Logo depois do prazo, a leitura ainda pode mostrar `pending` por alguns instantes, até o modelo de leitura alcançar o cancelamento (veja [ler depois de escrever](/ler-depois-de-escrever)). Não decida pela leitura em cima do prazo: capture antes dele e, se o seu fluxo pode demorar, mande um `expires_at` maior.
 
 ## Consultar
 
-[Consultar hold](/referencia/holds/get-hold) e [listar holds](/referencia/holds/list-holds) (filtros `account_id`, `status` e `external_id`). Um hold capturado traz o `transaction_id` da captura e o `committed_amount`.
+[Consultar hold](/referencia/holds/get-hold) e [listar holds](/referencia/holds/list-holds) (filtros `account_id`, `status` e `external_id`). Um hold capturado traz o `transaction_id` da captura e o `committed_amount`. Um hold cancelado traz o `cancel_reason`: `requested` ou `expired`. Holds cancelados antes de esse campo existir vêm sem ele.
