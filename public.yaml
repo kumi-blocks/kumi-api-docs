@@ -1,0 +1,64 @@
+# What the public docs publish (ADR-0019). site/ is the Mintlify project. For each API in apis,
+# docsgen reads only its spec and writes its public spec and one reference page per operation;
+# the error catalog page covers every API. A new product (for example the Nagare webhooks of
+# KUM-45) adds an entry to apis, its pages to site/docs.json and, if it needs one, a host.
+site: site
+catalog: errors/catalog.yaml
+error_prefixes: [KUMI, KURA, TORII]
+
+apis:
+  - name: kura
+    spec: openapi/kura.v1.yaml
+    public_spec: openapi/kura.yaml
+    reference_dir: referencia
+    # The edge (edge-torii) serves Kura under this prefix and strips it before Kura.
+    edge_module: kura
+    edge_prefix: /ledger
+    server: https://api.kumi.dev
+    description: |
+      Kura is the double-entry ledger of Kumi: ledgers, assets, accounts, holders, transactions,
+      holds, reversals, accounting routes and fees. The guides explain authentication, idempotency,
+      pagination, reading after a write and errors.
+
+# Every host in site/ must be here: a host that is not listed fails the check.
+allowed_hosts:
+  - api.kumi.dev
+  - auth.kumi.dev
+  - kumi.dev
+  - mintlify.com
+  - www.rfc-editor.org
+  - datatracker.ietf.org
+  - www.w3.org
+
+# Tooling files of the Mintlify project, not published pages.
+scan_skip:
+  - package.json
+  - package-lock.json
+
+# Internal names a client never sees: deployments, topics, headers the edge adds, internal blocks.
+forbidden_terms:
+  - query-api
+  - ledger-api
+  - projector
+  - outbox
+  - hashira
+  - x-kumi-tenant-id
+  - x-kumi-subject
+  - x-kumi-client-id
+  - x-kumi-route
+  - x-kumi-surface
+  - x-kumi-block
+  - x-kumi-release
+  - localhost
+  - redpanda
+  - kafka
+  - valkey
+  - envoy
+  - readyz
+  - /v1/tenants
+  - /v1/clients
+  - /v1/keys
+forbidden_patterns:
+  - 'kura\.[a-z_]+\.v1'
+  - '\.dlq\b'
+  - ':(?:8080|8081|8100|8110|8443|9001|9002|9901)\b'

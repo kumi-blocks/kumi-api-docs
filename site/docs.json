@@ -1,0 +1,140 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Kumi Ledger API",
+  "colors": {
+    "primary": "#0B5CAD",
+    "light": "#4C8FD6",
+    "dark": "#0B5CAD"
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Guias",
+        "groups": [
+          {
+            "group": "Comece aqui",
+            "pages": [
+              "index",
+              "inicio-rapido",
+              "autenticacao"
+            ]
+          },
+          {
+            "group": "Conceitos",
+            "pages": [
+              "contas-e-saldos",
+              "lancamentos",
+              "titulares",
+              "holds",
+              "estornos",
+              "rotas",
+              "tarifas"
+            ]
+          },
+          {
+            "group": "Usando a API",
+            "pages": [
+              "idempotencia",
+              "paginacao",
+              "ler-depois-de-escrever",
+              "erros",
+              "limites",
+              "erros/catalogo"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Referência da API",
+        "openapi": "openapi/kura.yaml",
+        "groups": [
+          {
+            "group": "Ledgers",
+            "pages": [
+              "referencia/ledgers/create-ledger",
+              "referencia/ledgers/list-ledgers",
+              "referencia/ledgers/get-ledger"
+            ]
+          },
+          {
+            "group": "Assets",
+            "pages": [
+              "referencia/assets/create-asset",
+              "referencia/assets/list-assets",
+              "referencia/assets/get-asset"
+            ]
+          },
+          {
+            "group": "Contas",
+            "pages": [
+              "referencia/accounts/create-account",
+              "referencia/accounts/list-accounts",
+              "referencia/accounts/get-account",
+              "referencia/accounts/update-account"
+            ]
+          },
+          {
+            "group": "Saldos",
+            "pages": [
+              "referencia/balances/list-balances",
+              "referencia/balances/get-balance",
+              "referencia/balances/set-overdraft-limit",
+              "referencia/balances/get-statement"
+            ]
+          },
+          {
+            "group": "Titulares",
+            "pages": [
+              "referencia/holders/create-holder",
+              "referencia/holders/list-holders",
+              "referencia/holders/get-holder",
+              "referencia/holders/update-holder",
+              "referencia/holders/list-holder-accounts"
+            ]
+          },
+          {
+            "group": "Lançamentos",
+            "pages": [
+              "referencia/transactions/create-transaction",
+              "referencia/transactions/list-transactions",
+              "referencia/transactions/get-transaction",
+              "referencia/transactions/reverse-transaction"
+            ]
+          },
+          {
+            "group": "Holds",
+            "pages": [
+              "referencia/holds/create-hold",
+              "referencia/holds/list-holds",
+              "referencia/holds/get-hold",
+              "referencia/holds/commit-hold",
+              "referencia/holds/cancel-hold"
+            ]
+          },
+          {
+            "group": "Rotas",
+            "pages": [
+              "referencia/routes/create-route",
+              "referencia/routes/list-routes",
+              "referencia/routes/get-route",
+              "referencia/routes/update-route",
+              "referencia/routes/deactivate-route",
+              "referencia/routes/get-route-version"
+            ]
+          },
+          {
+            "group": "Tarifas",
+            "pages": [
+              "referencia/fees/get-fee-package",
+              "referencia/fees/put-fee-package",
+              "referencia/fees/deactivate-fee-package",
+              "referencia/fees/get-fee-package-version",
+              "referencia/fees/simulate-fees"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

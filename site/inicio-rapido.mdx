@@ -1,0 +1,183 @@
+---
+title: "Início rápido"
+---
+
+Neste guia você sai do zero e faz o primeiro lançamento: um depósito de R\$ 1.000,00 na conta de um cliente. São seis chamadas.
+
+Você precisa de:
+
+- o `client_id` e o `client_secret` que a Kumi entregou para a sua empresa;
+- `curl` e, para ler as respostas com conforto, `jq`.
+
+A API fica em `https://api.kumi.dev/ledger`. Toda requisição e toda resposta é JSON.
+
+## 1. Pegue um token
+
+```bash
+TOKEN=$(curl -s https://auth.kumi.dev/oauth2/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=client_credentials \
+  -d scope="ledger:ledgers:write ledger:assets:write ledger:accounts:write ledger:transactions:write ledger:balances:read" \
+  | jq -r .access_token)
+```
+
+O token vale 15 minutos. Reaproveite o mesmo token em todas as chamadas desse período. O guia de [autenticação](/autenticacao) explica os escopos.
+
+## 2. Crie um ledger
+
+O ledger agrupa contas e lançamentos. Uma empresa costuma ter um ledger por produto ou por entidade jurídica. Use [criar ledger](/referencia/ledgers/create-ledger):
+
+```bash
+curl -s https://api.kumi.dev/ledger/v1/ledgers \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Carteira digital"}'
+```
+
+{/* op: createLedger request */}
+```json
+{"name": "Carteira digital"}
+```
+
+A resposta é `201` com o ledger criado. Guarde o `id`:
+
+{/* op: createLedger response 201 */}
+```json
+{
+  "id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "name": "Carteira digital",
+  "version": 1,
+  "created_at": "2026-12-14T12:00:00Z"
+}
+```
+
+## 3. Registre a moeda
+
+Todo valor é um inteiro na menor unidade da moeda. Para o real, a escala é 2: `"100000"` é R\$ 1.000,00. Registre o `BRL` uma vez com [registrar asset](/referencia/assets/create-asset):
+
+{/* op: createAsset request */}
+```json
+{"code": "BRL", "name": "Real", "scale": 2}
+```
+
+```bash
+curl -s https://api.kumi.dev/ledger/v1/assets \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "BRL", "name": "Real", "scale": 2}'
+```
+
+## 4. Abra duas contas
+
+Um lançamento sempre movimenta pelo menos duas contas: o que sai de uma entra em outra. Para um depósito, abra a conta do cliente e uma conta de liquidação, que representa o dinheiro que entrou no banco. Use [abrir conta](/referencia/accounts/create-account).
+
+A conta do cliente é de natureza credora (`normal_side: credit`, o padrão): crédito aumenta o saldo.
+
+{/* op: createAccount request */}
+```json
+{
+  "ledger_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "alias": "@cliente-42",
+  "name": "Cliente 42",
+  "external_id": "cliente-42"
+}
+```
+
+A conta de liquidação é um ativo do banco, de natureza devedora (`normal_side: debit`): débito aumenta o saldo.
+
+{/* op: createAccount request */}
+```json
+{
+  "ledger_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "alias": "@liquidacao",
+  "name": "Liquidação",
+  "normal_side": "debit"
+}
+```
+
+```bash
+curl -s https://api.kumi.dev/ledger/v1/accounts \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d @conta-cliente.json
+```
+
+Guarde o `id` de cada uma. Nos exemplos abaixo, `...4d03` é o cliente e `...4d04` é a liquidação.
+
+## 5. Faça o lançamento
+
+O depósito debita a liquidação e credita o cliente, no mesmo valor. As duas contas aumentam, cada uma na sua natureza. Use [lançar uma transação](/referencia/transactions/create-transaction), com um `Idempotency-Key` novo:
+
+{/* op: createTransaction request */}
+```json
+{
+  "ledger_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "external_id": "deposito-1",
+  "description": "Depósito",
+  "legs": [
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d04", "direction": "debit", "amount": "100000", "asset": "BRL"},
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03", "direction": "credit", "amount": "100000", "asset": "BRL"}
+  ]
+}
+```
+
+```bash
+curl -s https://api.kumi.dev/ledger/v1/transactions \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d @deposito.json
+```
+
+A resposta `201` traz cada perna com o saldo antes, o saldo depois e a `version` do saldo:
+
+{/* op: createTransaction response 201 */}
+```json
+{
+  "id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d05",
+  "ledger_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "type": "posting",
+  "external_id": "deposito-1",
+  "description": "Depósito",
+  "entries": [
+    {"id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d06", "account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d04", "kind": "principal", "direction": "debit", "amount": "100000", "asset": "BRL", "balance_key": "default", "balance_before": "0", "balance_after": "100000", "version": 1},
+    {"id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d07", "account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03", "kind": "principal", "direction": "credit", "amount": "100000", "asset": "BRL", "balance_key": "default", "balance_before": "0", "balance_after": "100000", "version": 1}
+  ],
+  "version": 1,
+  "created_at": "2026-12-14T12:00:01Z"
+}
+```
+
+Se a rede cair e você não souber se o lançamento entrou, repita a mesma chamada com o mesmo `Idempotency-Key`. O Kura devolve a resposta original e não lança de novo. Veja [idempotência](/idempotencia).
+
+## 6. Leia o saldo
+
+Leia o saldo do cliente com [consultar saldo](/referencia/balances/get-balance). Mande como `min_version` a `version` que a perna do cliente trouxe, para ler o seu próprio lançamento:
+
+```bash
+curl -s "https://api.kumi.dev/ledger/v1/accounts/01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03/balances/BRL?min_version=1" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+{/* op: getBalance response 200 */}
+```json
+{
+  "account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03",
+  "asset": "BRL",
+  "balance_key": "default",
+  "posted": "100000",
+  "on_hold": "0",
+  "available": "100000",
+  "version": 1,
+  "updated_at": "2026-12-14T12:00:01Z"
+}
+```
+
+Se a resposta for `409` com `Retry-After`, a leitura ainda não alcançou o lançamento: espere os segundos indicados e repita. O guia [ler depois de escrever](/ler-depois-de-escrever) explica por quê.
+
+## Próximos passos
+
+- [Contas e saldos](/contas-e-saldos): natureza da conta, saldo disponível, extrato.
+- [Lançamentos](/lancamentos): pernas, várias moedas, lançamento só registrado.
+- [Holds](/holds): reservar um valor e capturar depois.
+- [Rotas contábeis](/rotas): lançar por um modelo, sem montar débito e crédito na mão.

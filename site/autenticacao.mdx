@@ -1,0 +1,63 @@
+---
+title: "Autenticação e escopos"
+---
+
+Toda chamada leva um access token OAuth 2.0 no header `Authorization: Bearer <token>`.
+
+## Pedir o token
+
+A Kumi entrega a cada aplicação um `client_id` e um `client_secret`. O token sai do fluxo `client_credentials`:
+
+```bash
+curl -s https://auth.kumi.dev/oauth2/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=client_credentials \
+  -d scope="ledger:transactions:write ledger:balances:read"
+```
+
+```json
+{
+  "access_token": "eyJhbGciOiJFUzI1NiIsImtpZCI6...",
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "scope": "ledger:balances:read ledger:transactions:write"
+}
+```
+
+- O token vale `expires_in` segundos (15 minutos). Reaproveite o mesmo token até perto de expirar, em vez de pedir um por chamada.
+- Peça só os escopos de que a aplicação precisa. A aplicação só recebe escopos que a Kumi liberou para ela.
+- O `client_secret` é mostrado uma vez. Guarde num cofre de segredos, nunca no código.
+
+## O tenant vem do token
+
+O token identifica a sua empresa (o tenant). O tenant nunca aparece no caminho, no corpo nem em header: tudo o que você cria e lê fica isolado no seu tenant.
+
+## Escopos
+
+Cada operação pede um escopo. O escopo de escrita não dá leitura: uma aplicação que lança e lê saldo precisa de `ledger:transactions:write` e `ledger:balances:read`.
+
+| Escopo | O que libera |
+|---|---|
+| `ledger:ledgers:read`, `ledger:ledgers:write` | [ledgers](/referencia/ledgers/list-ledgers) |
+| `ledger:assets:read`, `ledger:assets:write` | [assets](/referencia/assets/list-assets) |
+| `ledger:accounts:read`, `ledger:accounts:write` | [contas](/referencia/accounts/list-accounts), inclusive [as contas de um titular](/referencia/holders/list-holder-accounts) |
+| `ledger:balances:read`, `ledger:balances:write` | [saldos](/referencia/balances/list-balances) e [limite de cheque especial](/referencia/balances/set-overdraft-limit) |
+| `ledger:statements:read` | [extrato](/referencia/balances/get-statement) |
+| `ledger:holders:read`, `ledger:holders:write` | [titulares](/referencia/holders/list-holders) |
+| `ledger:transactions:read`, `ledger:transactions:write` | [lançamentos e estornos](/referencia/transactions/list-transactions) |
+| `ledger:holds:read`, `ledger:holds:write` | [holds](/referencia/holds/list-holds) |
+| `ledger:routes:read`, `ledger:routes:write` | [rotas contábeis](/referencia/routes/list-routes) |
+| `ledger:fees:read`, `ledger:fees:write` | [tarifas](/referencia/fees/get-fee-package); a [simulação](/referencia/fees/simulate-fees) pede `ledger:fees:read` |
+
+A referência mostra o escopo de cada operação.
+
+## Quando o token é recusado
+
+| Resposta | Código | Causa | O que fazer |
+|---|---|---|---|
+| 401 | [`KUMI-0002`](/erros/catalogo) | sem token, token inválido, expirado ou de outra audiência | peça um token novo |
+| 401 | [`KUMI-0013`](/erros/catalogo) | tenant desconhecido ou suspenso | fale com a Kumi |
+| 403 | [`KUMI-0004`](/erros/catalogo) | o token não tem o escopo da operação | peça o token com o escopo; se a aplicação não pode recebê-lo, fale com a Kumi |
+| 403 | [`KUMI-0003`](/erros/catalogo) | sua empresa não contratou o módulo | fale com a Kumi |
+
+O `401` vem com `WWW-Authenticate: Bearer error="invalid_token"`.

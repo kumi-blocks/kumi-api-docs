@@ -1,0 +1,62 @@
+---
+title: "Lançamentos (partidas dobradas)"
+---
+
+Um lançamento é uma lista de **pernas**. Cada perna diz a conta, a direção (`debit` ou `credit`), o valor e o asset. Use [lançar uma transação](/referencia/transactions/create-transaction).
+
+## As regras
+
+- Em cada asset, a soma dos débitos é igual à soma dos créditos. Senão: [`KURA-0004`](/erros/catalogo).
+- Todo valor é maior que zero. A direção diz se a perna soma ou subtrai, de acordo com a natureza da conta (veja [contas e saldos](/contas-e-saldos)).
+- Todas as pernas entram juntas ou nenhuma entra. Se uma conta não tem saldo, nada é lançado ([`KURA-0001`](/erros/catalogo)).
+- As contas precisam existir no ledger ([`KURA-0008`](/erros/catalogo)) e os assets no catálogo ([`KURA-0009`](/erros/catalogo)).
+- O `Idempotency-Key` é obrigatório. Veja [idempotência](/idempotencia).
+
+## Exemplo: transferência entre clientes
+
+O cliente A (`...4d03`) paga R\$ 500,00 ao cliente B (`...4d04`). As duas contas são `credit`: o débito diminui A, o crédito aumenta B.
+
+{/* op: createTransaction request */}
+```json
+{
+  "ledger_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "external_id": "pedido-981",
+  "description": "Transferência",
+  "legs": [
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03", "direction": "debit", "amount": "50000", "asset": "BRL"},
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d04", "direction": "credit", "amount": "50000", "asset": "BRL"}
+  ]
+}
+```
+
+## Mais de duas pernas
+
+Um lançamento pode ter várias pernas e vários assets, desde que cada asset feche em zero. Um pagamento que divide o valor entre lojista e marketplace é um lançamento só:
+
+{/* op: createTransaction request */}
+```json
+{
+  "ledger_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d01",
+  "description": "Venda com split",
+  "legs": [
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03", "direction": "debit", "amount": "10000", "asset": "BRL"},
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d04", "direction": "credit", "amount": "9000", "asset": "BRL"},
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d08", "direction": "credit", "amount": "1000", "asset": "BRL"}
+  ]
+}
+```
+
+Para não montar débito e crédito na mão em cada chamada, use uma [rota contábil](/rotas).
+
+## Campos úteis
+
+- `external_id`: o id da operação no seu sistema, único no tenant. Filtra a [lista de lançamentos](/referencia/transactions/list-transactions).
+- `group_id`: liga os lançamentos de uma mesma operação de negócio (o pagamento, a tarifa, o split). O Kura só guarda e devolve.
+- `balance_key` em cada perna: o compartimento do saldo (padrão `default`).
+- `noted: true`: o lançamento só é registrado. As pernas precisam fechar e as contas estar abertas, mas nenhum saldo muda, e ele não aparece no extrato nem pode ser estornado.
+
+## A resposta
+
+A resposta `201` tem uma `entry` por perna, com `balance_before`, `balance_after` e a `version` do saldo depois dela. Use essa resposta quando precisar do resultado na hora. Para ler de novo, use [consultar lançamento](/referencia/transactions/get-transaction) com `min_version` (veja [ler depois de escrever](/ler-depois-de-escrever)).
+
+O `type` diz como o lançamento nasceu: `posting` (lançamento comum), `hold_commit` (captura de [hold](/holds)), `reversal` ([estorno](/estornos)) ou `noted`.

@@ -1,0 +1,41 @@
+---
+title: "Estornos"
+---
+
+Um lançamento nunca é apagado nem alterado. Para desfazer, você lança o contrário: um estorno. Use [estornar](/referencia/transactions/reverse-transaction), com `Idempotency-Key`.
+
+## Estorno total
+
+Sem `legs`, o estorno inverte tudo o que ainda não foi estornado do lançamento original, tarifas incluídas:
+
+{/* op: reverseTransaction request */}
+```json
+{"description": "Devolução ao cliente"}
+```
+
+## Estorno parcial
+
+Com `legs`, o estorno inverte só esses valores. Cada perna aponta uma perna do original pela conta, asset, `balance_key` e **direção original**, e as pernas precisam fechar em zero por asset:
+
+{/* op: reverseTransaction request */}
+```json
+{
+  "description": "Devolução parcial",
+  "legs": [
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03", "direction": "debit", "amount": "20000", "asset": "BRL"},
+    {"account_id": "01937e1a-7b20-7c10-8a5e-1f6a2b3c4d04", "direction": "credit", "amount": "20000", "asset": "BRL"}
+  ]
+}
+```
+
+No original, a conta `...4d03` foi debitada. O estorno credita R\$ 200,00 de volta nela.
+
+## Regras
+
+- O estorno é um lançamento novo, `type: reversal`, com `reversal_of` apontando o original.
+- Um lançamento pode ser estornado várias vezes enquanto sobrar valor. O total estornado nunca passa do original: [`KURA-0018`](/erros/catalogo).
+- Depois de estornado por inteiro, um novo estorno é [`KURA-0006`](/erros/catalogo).
+- Só `posting` e `hold_commit` podem ser estornados. Estornar um estorno ou um lançamento `noted` é [`KURA-0007`](/erros/catalogo).
+- O estorno precisa de saldo como qualquer lançamento: se a conta que recebeu já gastou, é [`KURA-0001`](/erros/catalogo).
+- O original passa a ter `reversals` (os estornos, do mais antigo para o mais novo), `reversed_amount` em cada perna e, quando estornado por inteiro, `reversed_by`.
+- O estorno herda o `group_id` do original.

@@ -1,0 +1,28 @@
+---
+title: "Limites"
+---
+
+## Limite de requisições
+
+Cada empresa tem um plano com uma taxa (requisições por segundo) e uma rajada (quantas requisições podem chegar juntas acima da taxa). O limite vale para o tenant inteiro: todas as aplicações dele dividem a mesma cota.
+
+As respostas trazem os headers do draft IETF [RateLimit](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/):
+
+- `RateLimit-Policy`: o plano;
+- `RateLimit`: quanto resta e em quanto tempo a cota volta.
+
+Acima do plano, a resposta é `429` [`KUMI-0012`](/erros/catalogo) com `Retry-After`, em segundos. Espere esse tempo antes de repetir. A requisição recusada não chegou ao ledger e não lançou nada.
+
+Para ficar dentro do plano:
+
+- reaproveite o token (um pedido de token por chamada gasta tempo à toa);
+- leia o saldo da resposta da escrita, em vez de chamar `GET` logo depois;
+- espalhe os lotes no tempo em vez de mandar tudo de uma vez.
+
+## Tamanho do corpo
+
+O corpo de uma requisição tem no máximo 1 MiB. Acima disso, a resposta é `413` [`TORII-0001`](/erros/catalogo).
+
+## Indisponibilidade
+
+`503` [`KUMI-0015`](/erros/catalogo) quer dizer que a Kumi não conseguiu atender agora. Repita depois do `Retry-After`, com o mesmo `Idempotency-Key` nas escritas (veja [idempotência](/idempotencia)).

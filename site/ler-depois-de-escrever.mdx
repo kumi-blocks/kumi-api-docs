@@ -1,0 +1,44 @@
+---
+title: "Ler depois de escrever"
+---
+
+O Kura separa escrita e leitura:
+
+- **Escritas** (`POST`, `PUT`, `PATCH`, `DELETE`) respondem a partir da fonte da verdade, com o recurso criado ou alterado e a sua `version`.
+- **Leituras** (`GET`) respondem a partir de uma cópia de leitura, atualizada logo depois da escrita, em geral em menos de um segundo.
+
+Por isso, um `GET` logo depois de uma escrita pode ainda não ver a mudança: pode responder a versão anterior ou `404` para um recurso que acabou de nascer.
+
+## Use a resposta da escrita
+
+A escrita já devolve o resultado. Se você precisa do saldo depois do lançamento, ele está em `balance_after` na perna da conta. Não é preciso ler de novo.
+
+## `min_version`
+
+Quando você precisa ler o que escreveu, mande a `version` que a escrita devolveu como `min_version`:
+
+```bash
+curl -s "https://api.kumi.dev/ledger/v1/accounts/01937e1a-7b20-7c10-8a5e-1f6a2b3c4d03/balances/BRL?min_version=7" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+- Se a cópia de leitura já chegou àquela versão, a resposta é a de sempre.
+- Se ainda não chegou, a resposta é `409` [`KUMI-0006`](/erros/catalogo) com `Retry-After`. Espere os segundos indicados e repita.
+
+```text
+HTTP/1.1 409 Conflict
+Retry-After: 1
+Content-Type: application/problem+json
+```
+
+## Qual `version` mandar
+
+| Você quer ler | Mande como `min_version` |
+|---|---|
+| uma conta, ledger, asset, titular, rota ou pacote de tarifas | a `version` do recurso que a escrita devolveu |
+| um saldo ([consultar saldo](/referencia/balances/get-balance)) | a `version` da perna daquela conta, asset e `balance_key` no lançamento |
+| um extrato ([extrato](/referencia/balances/get-statement)) | a `version` da perna, como no saldo |
+| um lançamento ([consultar lançamento](/referencia/transactions/get-transaction)) | a `version` do lançamento |
+| um hold ([consultar hold](/referencia/holds/get-hold)) | a `version` do hold |
+
+Com `min_version` e `at` juntos, a cópia de leitura precisa chegar primeiro à versão pedida, e então o saldo é lido como estava em `at`.
