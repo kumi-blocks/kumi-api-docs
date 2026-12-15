@@ -3,8 +3,8 @@ name: ci
 on:
   pull_request:
     branches: [develop, main]
-  push:
-    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['README.md', 'docs/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   go:
+    if: ${{ !github.event.pull_request.draft }}
     uses: kumi-labs/kumi-tools/.github/workflows/go-ci.yml@develop
     with:
       go-version: 1.27.x
@@ -22,7 +23,7 @@ jobs:
     secrets: inherit
 
   ci-ok:
-    if: always()
+    if: ${{ always() && !github.event.pull_request.draft }}
     needs: [go]
     runs-on: ubuntu-latest
     steps:
