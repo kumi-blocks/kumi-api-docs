@@ -2,7 +2,7 @@
 
 A documentação da Kumi, publicada com o [Mintlify](https://mintlify.com): a arquitetura de cada módulo, os fluxos principais com diagramas e a referência das APIs, gerada do contrato que cada serviço serve.
 
-O site é publicado a partir da `develop`.
+A versão publicada do site sai da `main`. A `develop`, onde entram os contratos e as páginas novas, aparece só como preview.
 
 ## O que tem aqui e quem escreve
 
