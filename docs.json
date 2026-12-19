@@ -1,11 +1,11 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "aspen",
+  "theme": "maple",
   "name": "Kumi",
   "colors": {
-    "primary": "#0B5CAD",
-    "light": "#4C8FD6",
-    "dark": "#0B5CAD"
+    "primary": "#B45309",
+    "light": "#B45309",
+    "dark": "#92400E"
   },
   "navigation": {
     "tabs": [
