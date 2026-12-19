@@ -1,0 +1,62 @@
+---
+title: "Módulos"
+description: "Os serviços, as bibliotecas e os repositórios de infraestrutura da Kumi, e quem é dono de cada dado."
+---
+
+Cada módulo é um repositório da organização `kumi-blocks` no GitHub, com seu binário, seu banco e sua API. Os dados de um módulo só mudam pela API dele. Nenhum serviço lê o banco de outro.
+
+## Serviços
+
+| Módulo | Papel | Dono de | Rota |
+|---|---|---|---|
+| [Kagi](/arquitetura/kagi/visao-geral) | identidade: o único emissor de token da Kumi, construído sobre o Casdoor | pessoas, apps, profiles, escopos, chaves de assinatura, SSO | `auth.kumi.dev/v1` |
+| [Kanri](/arquitetura/kanri/visao-geral) | plano de controle: registro de tenants | tenant, ciclo de vida, plano, contrato, produtos contratados | `api.kumi.dev/kanri` |
+| [Kura](/arquitetura/kura/visao-geral) | ledger de partidas dobradas, o produto financeiro | ledgers, contas, transações, saldos, holds, tarifas, titulares | `api.kumi.dev/kura` |
+| [Nagare](/arquitetura/nagare/visao-geral) | eventos e webhooks para o cliente | assinaturas de webhook, entregas, segredos de assinatura | `api.kumi.dev/nagare` |
+| [Kiroku](/arquitetura/kiroku/visao-geral) | trilha de auditoria do cliente, à prova de adulteração | entradas da trilha, checkpoints assinados, arquivo mensal | `api.kumi.dev/kiroku` |
+| [Mado](/arquitetura/mado/visao-geral) | console web, com o BFF que guarda a sessão | sessões do console | `console.kumi.dev` |
+
+O Kura é o que o cliente contrata. Kagi, Kanri, Nagare, Kiroku e Mado formam a plataforma que todo tenant recebe junto: Nagare e Kiroku entram em todo tenant que tem algum produto.
+
+## Bibliotecas
+
+As bibliotecas ficam no repositório `libs`, um módulo Go por pasta. Elas dão a cada serviço o mesmo comportamento de borda: verificação do token, política de rotas gerada do contrato, isolamento por tenant, erros, eventos, chaves, rate limit e licença. A lista completa, com quem usa cada uma, está em [Bibliotecas compartilhadas](/arquitetura/libs/visao-geral).
+
+```mermaid
+flowchart TB
+    subgraph servicos["Serviços"]
+        kagi["Kagi"]
+        kanri["Kanri"]
+        kura["Kura"]
+        nagare["Nagare"]
+        kiroku["Kiroku"]
+        mado["Mado"]
+    end
+    subgraph libs["libs"]
+        auth["kumi-auth: token e política de rotas"]
+        tenancy["kumi-tenancy: tenant e RLS"]
+        events["kumi-events: outbox e relay"]
+        core["kumi-core: catálogo de erros"]
+        openapi["kumi-openapi: erros no contrato e Swagger UI"]
+        outras["kumi-keys, kumi-storage, kumi-store, kumi-runtime, kumi-ratelimit, kumi-license"]
+    end
+    servicos --> libs
+```
+
+## Infraestrutura e ferramentas
+
+| Repositório | O que guarda |
+|---|---|
+| `kumi-helm` | os charts de cada serviço (`platform-kagi`, `platform-kanri`, `core-kura`, `platform-nagare`, `platform-kiroku`, `platform-mado`) e da infra do ambiente (`kumi-gateway`, `kumi-postgres`, `kumi-provision`, `kumi-secrets`, `kumi-objectstore`, `kumi-lgtm`) |
+| `kumi-gitops` | o estado desejado de cada ambiente: o app of apps do Argo CD, as ondas de sync e os values por ambiente |
+| `tools` | os workflows reutilizáveis de CI, CD, release e publicação do contrato, o `kumi-apitools` (lint e quebra de contrato) e a CLI que emite licenças |
+| `architecture` | os ADRs, as decisões de arquitetura numeradas |
+| `kumi-api-docs` | esta documentação |
+
+## Convenções comuns
+
+- **Contrato gerado do código.** Cada serviço Go declara a API com o huma e gera o OpenAPI dele. Um teste reprova o PR quando o código serve algo diferente do contrato commitado ([ADR 10](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md)).
+- **Um escopo por operação.** O token traz escopos como `kura:transactions:write`, e a política de rotas sai do contrato ([Autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis)).
+- **Um banco lógico por serviço, tenants por RLS.** Os dados de todos os tenants ficam nas mesmas tabelas, separados pela coluna `tenant_id` e por políticas de RLS ([Isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant)).
+- **Eventos pela outbox.** A mudança e o evento são gravados na mesma transação, e um relay os publica no Redpanda ([Eventos e webhooks](/arquitetura/nagare/fluxos/eventos-e-webhooks)).
+- **Erros em problem+json.** Todo erro tem um `code` estável, como `KUMI-0002` ou `KURA-0001` ([Erros](/arquitetura/libs/conceitos/erros)).

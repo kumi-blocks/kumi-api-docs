@@ -1,0 +1,153 @@
+---
+title: "Áreas, escopos e profiles no console"
+description: "Como o Mado decide o que cada pessoa vê: a área da sessão, o menu por contratado, instalado e permitido, os escopos e profiles, e o onboarding das pessoas de um cliente."
+---
+
+O console é o mesmo para todos, mas cada pessoa vê um menu diferente. O que decide isso são a área da sessão, o que o tenant contratou, o que está instalado e os escopos do token da pessoa. As decisões estão nos ADRs [32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md), [26](https://github.com/kumi-blocks/architecture/blob/develop/adr/26-profiles-do-tenant-e-profiles-da-plataforma.md) e [29](https://github.com/kumi-blocks/architecture/blob/develop/adr/29-onboarding-das-pessoas-de-um-cliente.md).
+
+Os escopos, os profiles e as pessoas são do Kagi. O Mado só os lê e mostra, e o produto continua sendo o dono da autorização.
+
+## Duas áreas
+
+A área vem do `tid` da sessão, nunca de uma escolha da pessoa. No login, se o `tid` é igual a `MADO_PLATFORM_TENANT_ID`, a sessão é da área `platform`. Qualquer outro `tid` é `tenant`. Sem essa variável (BYOC), a área de plataforma não existe.
+
+| | Área `tenant` | Área `platform` |
+|---|---|---|
+| Quem | pessoas de um cliente | operadores da Kumi |
+| Serviços que o proxy aceita | Kagi e Kanri sempre, e Kura, Nagare e Kiroku quando contratados e instalados | só Kagi e Kanri |
+| Produtos no `/bff/me` | lista de produtos com `installed`, `contracted` e `usage_blocked` | lista vazia |
+| Contrato lido | o do próprio tenant (Kanri ou arquivo) | não é lido |
+
+O operador da Kumi nunca chega a dado de cliente pelo console. Isso é imposto no BFF (`domain.IsReachable`): uma chamada da área `platform` a Kura, Nagare ou Kiroku responde `404` com `MADO-0004`, mesmo que o produto também recusasse o token. Não há personificação.
+
+## O que o menu mostra
+
+A SPA monta o menu pelo `GET /bff/me`. A lista `operations` (formato `<serviço>.<operationId>`) vem do cruzamento de três fontes:
+
+```mermaid
+flowchart LR
+  C["Contratado: Kanri ou tenants.json"] --> V["Serviços visíveis"]
+  I["Instalado: MADO_UPSTREAM_*_URL"] --> V
+  A["Área da sessão"] --> V
+  V --> T["Token de cada serviço visível"]
+  T --> S["Escopos concedidos pelo Kagi"]
+  K["Catálogo: operação e escopo exigido"] --> O["operations"]
+  S --> O
+  O --> M["Menu e botões da SPA"]
+```
+
+1. **Serviços visíveis** (`domain.ListVisibleServices`). Na área `tenant`: Kagi e Kanri sempre, mais cada serviço contratado e instalado. Na área `platform`: só Kagi e Kanri.
+2. **Token por serviço.** Para cada serviço visível, o Mado obtém o token do produto (ou usa o guardado) e lê os escopos dele.
+3. **Operações.** Uma operação do catálogo entra em `operations` quando não exige escopo ou quando o escopo dela está no token daquele serviço.
+
+Se o contrato não puder ser lido, a resposta traz `contract_unavailable: true` e o menu fica só com Kagi e Kanri (a organização), em vez de trancar a pessoa fora. Se o Mado não conseguir o token de um produto, as operações com escopo desse produto não entram em `operations` e o erro vai para o log. Sessão encerrada ou endereço recusado pela lista de IPs interrompem a resposta (`MADO-0002` ou `MADO-0017`).
+
+`/bff/me` também responde:
+
+| Campo | Para quê |
+|---|---|
+| `area`, `tenant_id`, `tenant_name`, `user` | quem é a sessão. O nome do tenant vem do contrato, e fica vazio na área `platform` |
+| `mfa`, `mfa_required` | a sessão provou o segundo fator, e o tenant o exige (lido do token do Kagi) |
+| `csrf_token`, `expires_at` | o token dos `POST` e o fim da sessão |
+| `scopes` | todos os escopos da pessoa nos produtos que a sessão alcança. O editor de profiles se limita a eles |
+| `time_zone`, `brand` | o fuso do tenant (padrão `America/Sao_Paulo`) e a marca do cliente, lidos do Kagi |
+| `client_ip` | o endereço em que o console vê o navegador, para o editor da lista de IPs não trancar o admin fora |
+
+### Menu principal e configurações
+
+O menu fica em `web/src/lib/nav.ts`. Cada item aponta para uma operação e só aparece com essa operação em `operations`. Uma página sem permissão de leitura some, e um botão sem permissão de escrita fica desabilitado.
+
+| Seção | Itens (operação que libera) |
+|---|---|
+| Início | visão geral (sempre) |
+| Ledger | ledgers, ativos, titulares, holds (`kura.list*`) |
+| Eventos | assinaturas e stream (`nagare.listSubscriptions`, `nagare.listEvents`) |
+| Auditoria | trilha (`kiroku.listEntries`); trilha da plataforma (`kagi.listAudit`, só na área `platform`) |
+| Acesso | equipe, profiles, apps (`kagi.listUsers`, `kagi.listProfiles`, `kagi.listApps`) |
+| Operação | tenants, planos, pessoas de clientes, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listOnboardings`, `kanri.getRegistryFile` ou `kanri.republishRegistry`, `kagi.listSigningKeys`) |
+
+O que se configura uma vez e muda pouco fica no diálogo de Configurações (`?settings=<seção>` abre em qualquer página):
+
+| Seção | Aparece quando |
+|---|---|
+| Minha conta, Sistema | sempre |
+| Marca | `kagi.updateBranding` |
+| Segurança | qualquer das operações de MFA, lista de IPs, política de senha, recuperação, provedores de identidade, domínios ou política de login |
+| Notificações | `kagi.getEmailProvider` ou `kagi.getSmsProvider` |
+| Produtos | só na área `tenant` |
+| Auditoria | `kiroku.getSettings` |
+
+## Escopos
+
+O escopo é a permissão de uma operação, no formato `<módulo>:<recurso>:<ação>`. Quem os define é o produto, no `x-kumi-scopes` do próprio OpenAPI, e o Kagi serve o catálogo em `GET /v1/scopes`. O Mado usa os escopos de três jeitos.
+
+**O catálogo de operações.** Na subida, o Mado lê cada contrato em `contracts/` e liga cada operação ao escopo que ela exige. Fica de fora a operação pública, a que aceita mais de um escopo e a que pede outro tipo de credencial que não o token da pessoa. `GET /bff/catalog` devolve, para a área da sessão, cada operação com o escopo e se ela pede segundo fator. A SPA usa isso para a prévia do editor de profiles.
+
+**O segundo fator antes de enviar.** Uma operação pede o segundo fator quando o escopo dela tem a marca `money` ou `step_up`. O Mado confere duas listas: as marcas dos contratos copiados e as marcas do `GET /v1/scopes` do Kagi, relidas a cada 10 min. Para um contrato sem o bloco `x-kumi-scopes` (hoje, o do Kagi), o Mado usa uma lista fixa: `kanri:tenants:lifecycle` e `kagi:tenants:onboard`. Os escopos de dinheiro da `kumi-auth` valem sempre. Sem `mfa` no `amr` e com o segundo fator exigido pelo tenant, a chamada nem sai: `MADO-0001`. O fluxo está em [login no console](/arquitetura/mado/fluxos/login-no-console).
+
+**O escopo de base.** O Kagi marca alguns escopos com `baseline`, que toda pessoa tem (pelo ADR 32, hoje só `kanri:tenant:read`, o que o console usa para ler o contrato). O editor de profiles mostra o escopo de base marcado e travado e nunca o manda no corpo do profile.
+
+## Profiles
+
+Um profile é um conjunto de escopos com nome. A pessoa recebe profiles e escopos soltos, e o Kagi calcula os escopos efetivos que vão no token.
+
+O Mado mostra duas famílias de profiles, lidas do Kagi (`GET /v1/profiles`):
+
+- **De sistema** (`kind: system`): somente leitura.
+- **Do tenant** (`kind: custom`): criados, editados e apagados no console, com `kagi.createProfile`, `replaceProfile` e `deleteProfile`.
+
+Os profiles de sistema e as regras de cada um (quais escopos entram em `tenant-admin`, `viewer`, `auditor` e nos da plataforma) são do Kagi e estão no [ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). O console não os duplica.
+
+O editor de profiles (`web/src/routes/org`) tem:
+
+- uma grade por módulo, só dos módulos que o tenant tem (Kagi e Kanri sempre; um produto só se contratado), com uma linha por recurso e as colunas de leitura, escrita e ações próprias;
+- escopos que a pessoa que edita não tem aparecem desabilitados: o Kagi recusa conceder um escopo que o autor não tem (`KAGI-0011`), então o editor mantém o que já está e não deixa adicionar;
+- uma prévia das páginas do console que a pessoa com aquele profile verá, calculada no navegador pelo menu e pelo `GET /bff/catalog`, sem chamar produto;
+- o aviso de quantas pessoas o profile afeta (`users_count`). Apagar um profile em uso falha com `KAGI-0022`.
+
+<Note>
+O Mado não decide quem edita profiles. A tela aparece se `kagi.listProfiles` estiver em `operations`, e o botão de escrita fica habilitado se a operação de escrita também estiver.
+</Note>
+
+## Onboarding das pessoas de um cliente
+
+Um tenant novo não tem ninguém que consiga entrar. A primeira pessoa de um cliente é criada por um operador da Kumi, pela página **Pessoas de clientes** (`/ops/people`) da área `platform` (ADR 29).
+
+Não há código específico do Mado nisso. A tela chama a API do Kagi pelo proxy, nas operações `kagi.listOnboardings`, `kagi.createOnboardingPerson`, `kagi.reissueTemporaryPassword` e `kagi.cancelOnboarding`, sobre `/v1/tenants/<tenant_id>/onboarding/people`. Todas pedem o escopo `kagi:tenants:onboard`, um escopo da plataforma (ADR 32). O operador escolhe o tenant na lista de tenants que não estão encerrados.
+
+```mermaid
+sequenceDiagram
+  participant O as Operador da Kumi
+  participant S as SPA em /ops/people
+  participant M as Mado proxy
+  participant K as Kagi
+  participant P as Pessoa do cliente
+  O->>S: escolhe o tenant e preenche email, nome, usuário e profile
+  S->>M: POST /api/kagi/v1/tenants/ID/onboarding/people
+  M->>K: repassa com o token do operador
+  K-->>M: pessoa e senha temporária, uma vez
+  M-->>S: resposta
+  S-->>O: mostra a senha e o link do console
+  O->>P: entrega a senha e o endereço do console
+  P->>M: login com email e senha temporária
+  M->>K: /v1/sign-in/password
+  K-->>P: troca de senha e cadastro do segundo fator
+```
+
+- **Quem se cria.** O formulário aceita os profiles `tenant-admin` e `auditor`. O email é obrigatório e é com ele que a pessoa entra. O usuário é o identificador na API.
+- **Senha temporária.** A resposta traz a senha uma vez. A tela a mostra com o endereço do console (a origem em que ela está aberta) para o operador entregar. O Kagi não a devolve de novo, e `reissueTemporaryPassword` emite outra.
+- **Estados.** Cada pessoa aparece como `pending`, `expired`, `activated` ou `cancelled`. Reemitir e cancelar só valem enquanto a pessoa ainda não entrou (`pending` ou `expired`).
+- **Primeiro login.** É o login normal. O Kagi manda trocar a senha temporária antes de cadastrar o segundo fator, e a pessoa entra na área `tenant` do cliente. Senha temporária vencida é `MADO-0012`.
+- **Segundo fator do operador.** As quatro operações pedem o segundo fator antes de enviar, porque a marca é do escopo `kagi:tenants:onboard`. Sem `mfa` na sessão, o Mado devolve `MADO-0001` e o operador entra de novo.
+
+A senha temporária deixa de valer no primeiro login, que a troca. O [ADR 29](https://github.com/kumi-blocks/architecture/blob/develop/adr/29-onboarding-das-pessoas-de-um-cliente.md) explica por que o operador não usa uma credencial de plataforma dentro do tenant do cliente.
+
+## No código
+
+- Áreas e capacidades: [`internal/console/domain`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/domain) (`capabilities.go`) e [`internal/console/query`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/query)
+- Catálogo de operações: [`internal/console/adapters/openapi`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/adapters/openapi)
+- Marcas do Kagi: [`internal/console/command`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/command) (`scope_marks.go`)
+- Menu e editor de profiles: [`web/src/lib`](https://github.com/kumi-blocks/mado/tree/develop/web/src/lib) (`nav.ts`, `scopes.ts`) e [`web/src/routes/org`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/org)
+- Pessoas de clientes: [`web/src/routes/ops`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/ops) (`ClientPeoplePage.tsx`)
+
+Veja também a [visão geral do Mado](/arquitetura/mado/visao-geral) e o [Kagi](/arquitetura/kagi/visao-geral).

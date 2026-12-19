@@ -1,0 +1,153 @@
+---
+title: "Contas, saldos e lançamentos"
+description: "Como o Kura modela ledgers, ativos, contas, saldos e lançamentos em partidas dobradas, e a regra que decide se um saldo pode diminuir."
+---
+
+O Kura guarda dinheiro em partidas dobradas. Um lançamento é uma lista de pernas que fecham em zero. Cada perna move o saldo de uma conta, e nada se edita depois: o que muda um saldo é um lançamento novo.
+
+## O modelo
+
+```mermaid
+erDiagram
+  LEDGER ||--o{ ACCOUNT : contem
+  HOLDER ||--o{ ACCOUNT : titular
+  ACCOUNT ||--o{ BALANCE : tem
+  ASSET ||--o{ BALANCE : em
+  LEDGER ||--o{ TRANSACTION : registra
+  TRANSACTION ||--|{ ENTRY : pernas
+  ENTRY }o--|| BALANCE : move
+  BALANCE ||--o{ HOLD : reserva
+  LEDGER ||--o{ ROUTE : modelos
+  ROUTE ||--o| FEE_PACKAGE : tarifa
+```
+
+| Conceito | O que é |
+|---|---|
+| Ledger | Agrupa contas, rotas e lançamentos que lançam juntos. O nome é único por tenant. Tem um fuso IANA (`timezone`, padrão `UTC`, não muda depois), que define o dia do fechamento diário |
+| Ativo (`asset`) | A moeda ou unidade, com `code` (`BRL`, por exemplo) e `scale` de 0 a 18. O código é único por tenant. Os valores são inteiros na menor unidade do ativo, mandados como string |
+| Conta (`account`) | Pertence a um ledger. O `alias` é único no ledger e o `external_id`, opcional, é único por tenant |
+| Titular (`holder`) | Pessoa física (`individual`, CPF) ou jurídica (`company`, CNPJ) dona de contas. O documento é único por tenant, não muda e tem os dígitos conferidos |
+| Chave de saldo (`balance_key`) | Uma conta tem um saldo por ativo e por chave. Sem chave, vale `default`. O saldo nasce no primeiro uso |
+| Saldo | `posted`, `on_hold`, `version` e o limite de cheque especial. `available` é `posted` menos `on_hold` |
+| Lançamento (`transaction`) | O cabeçalho imutável de um movimento, com suas entradas |
+| Entrada (`entry`) | Uma perna gravada. Pode ser `principal` ou `fee` |
+| Rota (`route`) | Um modelo de pernas, versionado, que o lançamento por rota expande. Veja o contrato |
+| Pacote de tarifas | As tarifas de uma rota, versionadas como ela. Cada lançamento por essa rota ganha pernas `fee` na mesma transação |
+
+Uma conta não tem saldo por si: o saldo existe por (conta, ativo, chave). Isso deixa a mesma conta guardar, por exemplo, `BRL` na chave `default` e `BRL` numa chave de reserva própria.
+
+## Conta: lado normal e estado
+
+Cada conta tem um `normal_side`, `credit` por padrão, que não muda depois de aberta. Uma perna cuja `direction` é igual ao lado normal **soma** ao `posted`. A direção oposta **subtrai**. Os saldos ficam expressos no lado normal, então o valor esperado é positivo.
+
+```mermaid
+stateDiagram-v2
+  [*] --> active: abrir a conta
+  active --> blocked: bloquear
+  blocked --> active: desbloquear
+  active --> closed: encerrar
+  blocked --> closed: encerrar
+  closed --> [*]
+```
+
+- `blocked` e `closed` recusam lançamentos e holds novos (`KURA-0002` e `KURA-0016`).
+- `closed` é final: enviar `status` a uma conta fechada é `KURA-0015`.
+- Para encerrar, o `posted` de todo saldo tem de ser zero e a conta não pode ter hold `pending`. Senão, `KURA-0017`. O Kura trava os saldos da conta durante a conferência.
+- `allow_overdraft` (padrão `false`) permite que o saldo fique abaixo de zero. O limite vem de `PUT /kura/v1/accounts/{account_id}/balances/{asset}` (escopo `kura:limits:write`) e só vale para conta com `allow_overdraft`. Sem limite, o saldo pode descer sem fim.
+
+As mudanças de conta (`PATCH`) e do catálogo em geral não usam a chave de idempotência: o servidor aceita o header, mas não o usa. Repetir um `POST /accounts` esbarra na unicidade de `alias` ou de `external_id` (`409`, `KUMI-0006`).
+
+## Lançamento: pernas que fecham em zero
+
+Um lançamento tem de duas a cem pernas. Cada perna diz a conta, a `direction` (`debit` ou `credit`), o ativo, o `amount` (inteiro positivo) e, opcionalmente, a `balance_key`. Para cada ativo, a soma dos débitos tem de ser igual à dos créditos (`KURA-0004`). Os totais têm de caber em 64 bits (`KURA-0013`).
+
+Uma transferência de R$ 100,00 entre duas contas de lado normal `credit`:
+
+```json
+{
+  "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+  "external_id": "transferencia-0001",
+  "legs": [
+    { "account_id": "0198a2c4-0000-7000-8000-00000000b001", "direction": "debit", "asset": "BRL", "amount": "10000" },
+    { "account_id": "0198a2c4-0000-7000-8000-00000000b002", "direction": "credit", "asset": "BRL", "amount": "10000" }
+  ]
+}
+```
+
+O débito subtrai da conta de origem (a direção é oposta ao lado normal) e o crédito soma à de destino. Todas as contas têm de estar no mesmo ledger do lançamento.
+
+Em vez de `legs`, o pedido pode trazer `route_code`, `amount` e `accounts`, e o servidor monta as pernas do modelo da rota, mais as tarifas. Nunca os dois juntos.
+
+### O que cada perna grava
+
+```mermaid
+flowchart LR
+  L["perna do pedido"] --> E["entries: a perna, com kind principal ou fee"]
+  L --> O["operations: posted antes e depois, on_hold antes e depois, versão"]
+  O --> B["balances: posted e version"]
+  E --> TX["transactions: cabeçalho imutável"]
+```
+
+Para cada perna, o Kura grava uma `entry` e uma `operation`, e atualiza o `balance`. A `operation` guarda o `posted` e o `on_hold` antes e depois, e a `version` do saldo. Cada perna sobe a versão do seu saldo em um. A resposta traz esses valores em cada entrada (`balance_before`, `balance_after`, `version`). Por isso o extrato tem uma ordem total por saldo: por `version`, da mais nova para a mais antiga.
+
+### A regra do piso
+
+Depois de aplicar todas as pernas, cada saldo tocado passa pela mesma conferência (`CheckFloor`):
+
+1. Se o disponível (`posted` menos `on_hold`) não diminuiu, passa.
+2. Se diminuiu e a conta não permite cheque especial, o piso é zero.
+3. Se permite e há `overdraft_limit`, o piso é menos esse limite. Sem limite, não há piso.
+4. Abaixo do piso: `KURA-0001`, e nada do lançamento é gravado.
+
+A conferência é feita **uma vez, no fim**, com todas as pernas e tarifas aplicadas. Um lançamento que debita e credita a mesma conta passa se o resultado final fica acima do piso. A tarifa entra na conta: se não há saldo para o valor mais a tarifa, nada é lançado.
+
+### Tipos de transação
+
+| `type` | De onde vem | Aparece no extrato |
+|---|---|---|
+| `posting` | `POST /kura/v1/transactions` e agendamentos | Sim |
+| `hold_commit` | A captura de um hold | Sim, quando o hold é capturado |
+| `reversal` | `POST .../transactions/{transaction_id}/reversal` | Sim |
+| `noted` | `POST /kura/v1/transactions` com `noted: true` | Nunca |
+| `hold`, `hold_cancel` | Reservar e cancelar um hold. São transações internas, sem entradas | Não. Não saem como `kura.transaction.created.v1`, só mudam a versão do saldo, que o evento do hold anuncia |
+
+Um `noted` só registra: valida pernas, contas abertas e ativos, grava as entradas sem `operations`, não trava nem muda saldo e não confere o piso. Só se lê por id ou na lista de transações, e não se estorna.
+
+## Titulares
+
+O `holder` liga contas a uma pessoa ou empresa. `POST /kura/v1/accounts` e `PATCH /kura/v1/accounts/{account_id}` aceitam `holder_id`; um titular desconhecido é `KURA-0021`. `GET /kura/v1/holders/{holder_id}/accounts` lista as contas dele e pede o escopo `kura:accounts:read`.
+
+O documento é dado pessoal: nunca aparece em respostas de erro, e as leituras de titular são `x-kumi-audit: sensitive` no contrato, o que as coloca na trilha de acesso do Kiroku conforme a política do tenant (ADR 23). Os eventos `kura.holder.*` carregam esse dado.
+
+## Fechamento diário
+
+O worker `closing` fecha cada dia de cada ledger, no fuso do ledger, e publica o relatório em `kura.daily_close.v1`. O fechamento relê a verdade (`transactions`, `entries` e `operations` do dia) e confere quatro invariantes: `zero_sum` (débitos iguais a créditos por ativo), `entries_match_operations`, `version_chain` (versões contíguas) e `opening_matches_previous_close`. Uma divergência deixa o dia `unbalanced` e fica registrada, e o dia fecha mesmo assim: um dia fechado nunca é recalculado. Leitura: `GET /kura/v1/ledgers/{ledger_id}/closes` e rotas filhas, com o escopo `kura:statements:read`.
+
+## Escopos
+
+| Escopo | Para quê |
+|---|---|
+| `kura:ledgers:read` e `kura:ledgers:write` | Ledgers |
+| `kura:assets:read` e `kura:assets:write` | Ativos |
+| `kura:accounts:read` e `kura:accounts:write` | Contas |
+| `kura:holders:read` e `kura:holders:write` | Titulares |
+| `kura:balances:read` | Saldos |
+| `kura:limits:write` | Limite de cheque especial (pede MFA de novo no console: marca `step_up`) |
+| `kura:statements:read` | Extrato e fechamentos diários |
+| `kura:transactions:read`, `kura:transactions:write`, `kura:transactions:reverse` | Ler, lançar e agendar, estornar |
+| `kura:holds:read` e `kura:holds:write` | Holds |
+| `kura:routes:read`, `kura:routes:write`, `kura:fees:read`, `kura:fees:write` | Rotas e pacotes de tarifas. A simulação de tarifas pede `kura:fees:read` |
+
+`kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write` movem dinheiro e só aceitam token com DPoP. Um token de pessoa precisa provar MFA. Escrita não implica leitura: peça os dois. A fonte de verdade dos escopos é `internal/platform/httpkit/scopes.go`, e o catálogo do Kagi é montado a partir dele ([ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md)).
+
+## Onde está no código
+
+| Assunto | Pacote |
+|---|---|
+| Ledgers, ativos, contas, chaves de saldo | `internal/catalog` |
+| Titulares | `internal/holders` |
+| Lançamento, piso, versão do saldo | `internal/ledger/domain` e `internal/ledger/command` |
+| Tabelas do ledger | `migrations/ledger` |
+| Fechamento diário | `internal/ledger/closing` |
+
+Os fontes estão em [`kura`](https://github.com/kumi-blocks/kura/tree/develop/internal). O passo a passo de um lançamento está em [Fluxo de um lançamento](/arquitetura/kura/fluxos/transacao-no-ledger).

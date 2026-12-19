@@ -2,49 +2,38 @@ name: ci
 
 on:
   pull_request:
-    branches: [develop, main]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ['README.md', 'docs/**']
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    branches: [develop]
+  push:
+    branches: [develop]
 
 permissions:
   contents: read
 
-jobs:
-  go:
-    if: ${{ !github.event.pull_request.draft }}
-    uses: kumi-labs/kumi-tools/.github/workflows/go-ci.yml@develop
-    with:
-      coverage: false
-    secrets: inherit
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
-  mintlify:
-    if: ${{ !github.event.pull_request.draft }}
+jobs:
+  check:
+    name: Navigation, contracts and Mintlify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: kumi-blocks/tools
+          ref: develop
+          path: .kumi-tools
+          persist-credentials: false
+          sparse-checkout: kumi-apitools
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Check the pinned npm
-        run: test "$(npm --version)" = "$(jq -r '.packageManager | sub("^npm@"; "")' package.json)"
-      - run: npm ci --no-audit --no-fund
-      - name: mint validate
-        run: npm run validate
-      - name: mint broken-links
-        run: npm run broken-links
-
-  ci-ok:
-    if: ${{ always() && !github.event.pull_request.draft }}
-    needs: [go, mintlify]
-    runs-on: ubuntu-latest
-    steps:
-      - name: All CI jobs passed
-        env:
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: test "$FAILED" = false
+      - name: Generated pages, contracts, script tests and shellcheck
+        run: make check test lint
+      - name: Mintlify validate and broken links
+        run: make mint-validate

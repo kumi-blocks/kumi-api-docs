@@ -1,0 +1,178 @@
+---
+title: "Kura: visão geral"
+description: "O ledger da Kumi: as duas superfícies de API, os workers, os schemas do Postgres com tabelas particionadas, a outbox e os eventos que o Kura publica."
+---
+
+O Kura é o ledger da Kumi: o produto financeiro que guarda ledgers, ativos, contas, saldos, lançamentos em partidas dobradas, holds, estornos, tarifas, titulares e fechamentos diários de cada tenant. É um produto vendido separado, sobre a plataforma (Kagi, Kanri, Nagare, Kiroku e Mado). O repositório é [`kura`](https://github.com/kumi-blocks/kura/tree/develop) e gera um binário, `core-kura`.
+
+O Kura não autentica pessoas (Kagi), não cria tenants (Kanri), não entrega webhooks (Nagare) e não guarda a trilha de auditoria (Kiroku). Ele valida o token que o Kagi emitiu, aceita os tenants que o Kanri publicou e publica um evento para cada mudança.
+
+## Um binário, vários deployments
+
+O `RUN_MODE` escolhe se o processo roda API, workers ou os dois. Dentro de cada um, dois seletores escolhem o que sobe: `KURA_API_SURFACES` (padrão `write`) e `KURA_WORKERS` (padrão `relay`). O código está em `internal/platform/bootstrap`.
+
+| Deployment | Seletor | O que roda |
+|---|---|---|
+| `core-kura-ledger-api` | `KURA_API_SURFACES=write` | As rotas de escrita: todo método que não é `GET` |
+| `core-kura-query-api` | `KURA_API_SURFACES=query` | As rotas de leitura: todo `GET`, lidas do schema `read` |
+| `core-kura-outbox-worker` | `KURA_WORKERS=relay` | Publica a outbox de cada tenant no Redpanda |
+| `core-kura-projector-worker` | `KURA_WORKERS=projector` | Consome os tópicos e grava o modelo de leitura |
+| `core-kura-holds-worker` | `KURA_WORKERS=holds` | Cancela os holds vencidos e devolve o saldo |
+| `core-kura-scheduler-worker` | `KURA_WORKERS=scheduler` | Lança as transações agendadas na data |
+| `core-kura-closing-worker` | `KURA_WORKERS=closing` | Fecha cada dia de cada ledger e publica o relatório |
+| `core-kura-partitions-worker` | `KURA_WORKERS=partitions` | Cria as partições mensais à frente do relógio |
+
+`RUN_MODE=all` com os dois seletores completos serve para desenvolvimento e para um BYOC pequeno. O binário ainda aceita os subcomandos `migrate up|status`, `partitions ensure`, `reproject --tenant`, `openapi` e `healthcheck`.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  C["Cliente"] --> E["Borda"]
+  E -->|"POST PUT PATCH DELETE"| W["ledger-api"]
+  E -->|"GET"| Q["query-api"]
+
+  subgraph WR["Banco de escrita"]
+    H[("holders")]
+    CT[("catalog")]
+    L[("ledger: balances, transactions, entries, operations, holds, outbox")]
+  end
+  subgraph RD["Banco de leitura"]
+    R[("read")]
+  end
+
+  W --> H
+  W --> CT
+  W --> L
+  Q --> R
+
+  L -->|"outbox"| REL["outbox-worker"]
+  REL --> K["Redpanda: kura.*.v1"]
+  K --> P["projector-worker"]
+  P --> R
+  K --> N["Nagare"]
+  K --> KI["Kiroku"]
+
+  HW["holds, scheduler, closing"] --> L
+  PW["partitions-worker"] --> L
+```
+
+A escrita e a leitura são separadas (CQRS). A escrita grava e responde a partir da verdade, em uma transação de banco por requisição. A leitura responde de uma projeção que o `projector` monta a partir dos eventos, então ela é eventualmente consistente, em geral em menos de um segundo. Como ler o que acabou de escrever está em [Fluxo de um lançamento](/arquitetura/kura/fluxos/transacao-no-ledger) e em [Idempotência e paginação](/arquitetura/kura/conceitos/idempotencia-e-paginacao).
+
+### A regra das superfícies
+
+No contrato, todo `GET` é `x-kumi-surface: query` e todo outro método é `write`. A regra é checada no `make api-lint` e quando o contrato é lido no boot. É ela que deixa a borda rotear só pelo método. Duas consequências:
+
+- `POST .../fees/simulation` calcula as tarifas sem lançar nada, mas é `POST`, então roda na `ledger-api`.
+- Uma rota da outra superfície, chamada num processo que não a serve, cai no 404 genérico. Sob `/kura/` esse 404 pede um token válido antes, então as rotas não podem ser listadas sem token.
+
+## Módulos internos
+
+| Pacote | O que tem |
+|---|---|
+| `internal/catalog` | ledgers, ativos, contas, chaves de saldo (`balance_keys`), limite de cheque especial e rotas contábeis. Expõe ao ledger só `catalogapi.PostingRules` |
+| `internal/holders` | titulares: pessoa física (CPF) ou jurídica (CNPJ) a que uma conta pertence |
+| `internal/fees` | pacotes de tarifa por rota, versionados. O ledger fala com ele só por `feesapi.Schedule` |
+| `internal/ledger` | o caminho do dinheiro: `domain` (lançamento, hold, estorno), `command` (casos de uso), `adapters/postgres`, `httpapi`, e os loops `expiry`, `scheduler` e `closing` |
+| `internal/projection` | o lado de leitura: `projector` (aplica eventos), `query` (casos de uso de GET) e `httpapi` |
+| `internal/apitypes` | os corpos do contrato, compartilhados entre os módulos |
+| `internal/errcodes` | os códigos `KURA-0001` a `KURA-0024` |
+| `internal/platform` | `bootstrap` (liga tudo), `httpkit` (operações, escopos, roteador), `partition`, `migrate`, `eventactor` |
+| `migrations` | SQL do goose embutido no binário, em quatro grupos: `holders`, `catalog`, `ledger`, `read` |
+
+O contrato sai do código (huma, ADR 10 e 12). As operações ficam em `internal/*/httpapi/operations.go` e o snapshot `api/openapi/kura.v1.yaml` é conferido contra o que o processo serve. Veja o [ADR 20](https://github.com/kumi-blocks/architecture/blob/develop/adr/20-kura-api-gerada-rate-limit-licenca.md).
+
+## O banco
+
+O produto tem um nome base (`DATABASE_SCHEMA`, padrão `kura`) e quatro schemas: `<base>_holders`, `<base>_catalog`, `<base>_ledger` e `<base>_read`. Os três primeiros são a verdade, na mesma conexão (o `search_path` lista os três). O `<base>_read` é só do projetor e pode ficar em outro banco, por `READ_DATABASE_URL`. Todos os tenants dividem as mesmas tabelas.
+
+```mermaid
+erDiagram
+  LEDGERS ||--o{ ACCOUNTS : tem
+  ASSETS ||--o{ BALANCE_KEYS : moeda
+  ACCOUNTS ||--o{ BALANCE_KEYS : tem
+  BALANCE_KEYS ||--|| BALANCES : saldo
+  LEDGERS ||--o{ TRANSACTIONS : tem
+  TRANSACTIONS ||--|{ ENTRIES : pernas
+  ENTRIES ||--o| OPERATIONS : efeito
+  BALANCES ||--o{ HOLDS : reservado
+  TRANSACTIONS ||--o{ OUTBOX : gera
+```
+
+O isolamento por tenant é a linha da tabela, não o schema. Toda tabela com `tenant_id` tem `FORCE ROW LEVEL SECURITY` e a política `tenant_id = NULLIF(current_setting('kumi.tenant_id', true), '')::uuid`. A `kumi-store` faz `set_config('kumi.tenant_id', ...)` no começo de cada transação, com o `tid` do token. Sem ele, a transação não vê nem grava nada. Por isso o `DATABASE_URL` não pode ser superuser, `BYPASSRLS` nem o dono das tabelas. Veja o [ADR 07](https://github.com/kumi-blocks/architecture/blob/develop/adr/07-dados-isolamento-por-tenant.md) e o [ADR 21](https://github.com/kumi-blocks/architecture/blob/develop/adr/21-fim-do-hashira-tenants-pelo-kanri-e-rls-nos-produtos.md).
+
+Os workers `holds`, `scheduler` e `closing` passam por todos os tenants e usam um role próprio, `KURA_JOBS_DATABASE_URL`, diferente do da API. Ele também não tem `BYPASSRLS`: cada transação abre no tenant da vez.
+
+### Tabelas particionadas (ADR 11)
+
+`transactions`, `entries` e `operations` do `<base>_ledger` são particionadas por mês em UTC, sobre `created_at`, e cada uma tem uma partição `DEFAULT`. As três só recebem insert, e o fechamento diário lê um dia de cada vez por `created_at`.
+
+| Assunto | Como está |
+|---|---|
+| Criação das partições | A migração inicial cria de 2026-12 a 2027-12. Depois, o worker `partitions` cria os meses que faltam, até `KURA_PARTITION_HORIZON_MONTHS` à frente (padrão 6), ao subir e a cada `KURA_PARTITION_INTERVAL` (padrão 24h) |
+| Role do worker | Criar tabela pede o dono das tabelas, e o role da aplicação não tem DDL. Por isso o worker usa `KURA_PARTITIONS_DATABASE_URL` e roda num deployment próprio |
+| Partição nova | Nasce com RLS ligado e forçado, a política copiada da tabela mãe e os mesmos `GRANT` |
+| Índice novo | É uma migração Go do goose (`migrations/go_migrations.go`) com `migrate.PartitionedIndex`: cria o índice na mãe com `ON ONLY`, cria o de cada partição com `CONCURRENTLY` e anexa. A escrita não bloqueia |
+| Unicidade | Os índices únicos de `entries` e `operations` começam por `tenant_id` |
+| Fechamento diário | Um índice BRIN em `created_at` (`pages_per_range = 32`, `autosummarize = on`) nas três tabelas |
+
+Linhas na partição `DEFAULT` indicam partição que faltou: o worker exporta a métrica `kura_partition_default_rows` e o README do repositório traz o runbook.
+
+## Eventos
+
+Cada mudança grava um evento na tabela `outbox` do `<base>_ledger`, na mesma transação da mudança. O `outbox-worker` roda um relay por tenant do registro (`kumi-events`) e publica no Redpanda como CloudEvent. Cada evento leva o ator em `ce_actorid` e `ce_actortype`: `user` ou `app`, vindo do token, ou `system` com o nome do job nos workers (`kura-hold-expiry`, `kura-scheduler`, `kura-daily-close`). É o que alimenta a trilha do Kiroku (ADR 23).
+
+| Tópico | Eventos |
+|---|---|
+| `kura.transaction.v1` | `kura.transaction.created.v1`, `kura.transaction.reversed.v1` |
+| `kura.hold.v1` | `kura.hold.created.v1`, `committed`, `canceled`, `expired` |
+| `kura.scheduled_transaction.v1` | `created`, `posted`, `failed`, `canceled` |
+| `kura.daily_close.v1` | `kura.daily_close.balances.v1` (partes de até 500 saldos) e `kura.daily_close.completed.v1` |
+| `kura.ledger.v1`, `kura.asset.v1`, `kura.account.v1`, `kura.balance_key.v1`, `kura.route.v1`, `kura.fee_package.v1`, `kura.holder.v1` | catálogo, no formato `kura.<agregado>.<verbo>.v1` (por exemplo `created`, `updated`, `status_changed`) |
+
+O Kura nunca cria tópico: eles vêm do provisionamento do ambiente. Os consumidores são:
+
+- o próprio projetor, no grupo `core-kura-projector`, que lê todos os tópicos acima;
+- o Nagare, que entrega os eventos do catálogo dele como webhook;
+- o Kiroku, que registra os fatos na trilha do cliente.
+
+O consumer da `kumi-events` reenvia o evento que falhou para `core-kura-projector.retry` e manda o que não consegue aplicar para `core-kura-projector.dlq` (ADR 15). O desenho geral dos eventos está no [ADR 08](https://github.com/kumi-blocks/architecture/blob/develop/adr/08-eventos-e-streaming.md).
+
+## Dependências de outros serviços
+
+```mermaid
+flowchart LR
+  KAGI["Kagi"] -->|"JWKS dos access tokens"| KURA["Kura"]
+  KAGI -->|"kagi.access.v1: revogação"| KURA
+  KANRI["Kanri"] -->|"kanri.tenant.v1: registro de tenants"| KURA
+  KIROKU["Kiroku"] -.->|"kiroku.settings.v1: política de leituras"| KURA
+  KURA -->|"kura.*.v1"| NAGARE["Nagare"]
+  KURA -->|"kura.*.v1"| KIROKU
+```
+
+| Serviço | O que o Kura usa |
+|---|---|
+| Kagi | O JWKS dos access tokens (`AUTH_JWKS_URL`) para validar o token localmente, e o tópico `kagi.access.v1` para recusar token emitido antes de uma revogação. O `/readyz` só responde 200 depois de ler esse tópico até o fim da janela de `AUTH_REVOCATION_LOOKBACK`. Com `AUTH_ROTATION_BROKERS`, o tópico `kagi.key.v1` derruba o cache do JWKS numa rotação de chave |
+| Kanri | O registro de tenants (`TENANCY_FEED`: `kafka` com o tópico `kanri.tenant.v1`, ou `file` com um `tenants.json` para BYOC, dev e testes). Sem ele o Kura não sobe. O registro admite o tenant do token e lista os tenants que os workers percorrem |
+| Kiroku | Só com `AUDIT_ACCESS_READS=kiroku`: o Kura lê a política de cada tenant em `kiroku.settings.v1` para decidir quais leituras registrar |
+| Nagare, Kiroku | Consomem os eventos `kura.*.v1`. Não chamam o Kura |
+| Licença | O processo não sobe sem licença válida do produto `kura` (`kumi-license`). Com a licença vencida ele sobe, mas só a criação de ledger é recusada (`KUMI-0017`); lançamentos, holds, estornos e leituras seguem (ADR 04) |
+
+## Onde continuar
+
+<CardGroup cols={2}>
+  <Card title="Fluxo de um lançamento" href="/arquitetura/kura/fluxos/transacao-no-ledger">
+    Do pedido à leitura depois da escrita, passo a passo.
+  </Card>
+  <Card title="Contas e lançamentos" href="/arquitetura/kura/conceitos/contas-e-lancamentos">
+    Contas, chaves de saldo, partidas dobradas e a regra do piso.
+  </Card>
+  <Card title="Holds e estornos" href="/arquitetura/kura/conceitos/holds-e-estornos">
+    Reservar saldo, capturar, cancelar, expirar e estornar.
+  </Card>
+  <Card title="Idempotência e paginação" href="/arquitetura/kura/conceitos/idempotencia-e-paginacao">
+    A chave de idempotência, o cursor e o `min_version`.
+  </Card>
+</CardGroup>
+
+Para a visão da plataforma inteira, veja [Como os módulos se conectam](/visao-geral/como-se-conectam).

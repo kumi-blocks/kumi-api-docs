@@ -1,14 +1,9 @@
 {
-  "name": "kumi-api-docs",
+  "name": "api-docs",
   "private": true,
-  "description": "Mintlify CLI pinned for the public Kura docs in site/ (ADR-0019)",
+  "description": "Mintlify CLI pinned for the unified Kumi API docs",
   "engines": {
     "node": ">=20.17.0 <25"
-  },
-  "scripts": {
-    "dev": "cd site && mint dev --no-open",
-    "validate": "cd site && mint validate",
-    "broken-links": "cd site && mint broken-links"
   },
   "devDependencies": {
     "mint": "4.3.170"

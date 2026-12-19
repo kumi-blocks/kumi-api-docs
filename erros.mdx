@@ -1,0 +1,103 @@
+---
+title: "Catálogo de erros"
+description: "Todos os códigos de erro da Kumi."
+---
+
+Os códigos `KUMI-*` valem em todo serviço; os demais são de um produto. A página "Erros" de cada serviço mostra os códigos que cada rota pode devolver.
+
+| Código | Status | Título | Serviços |
+|---|---|---|---|
+| `KAGI-0003` | 400 | Scope not in the catalog | kagi |
+| `KAGI-0004` | 400 | Password does not meet the login policy | kagi |
+| `KAGI-0005` | 403 | Cannot reset the caller's own MFA | kagi |
+| `KAGI-0006` | 409 | Password recovery needs the installation's email provider | kagi |
+| `KAGI-0007` | 409 | The key provider does not rotate | kagi |
+| `KAGI-0008` | 502 | The messaging provider refused the message | kagi |
+| `KAGI-0009` | 409 | The tenant already has a newer version | kagi |
+| `KAGI-0010` | 403 | Scope or profile only for the platform tenant | kagi |
+| `KAGI-0011` | 403 | Scope or profile the caller does not hold | kagi |
+| `KAGI-0012` | 403 | Multi-factor authentication required | kagi |
+| `KAGI-0013` | 409 | The person already signed in for the first time or the onboarding was cancelled | kagi |
+| `KAGI-0014` | 401 | The email or the password is wrong | kagi |
+| `KAGI-0015` | 403 | The temporary password expired; ask whoever registered you for a new one | kagi |
+| `KAGI-0016` | 429 | Too many sign-in attempts; try again later | kagi |
+| `KAGI-0017` | 401 | The code is wrong | kagi |
+| `KAGI-0018` | 401 | The sign-in expired; start again | kagi |
+| `KAGI-0019` | 403 | The organization is not available | kagi |
+| `KAGI-0020` | 409 | The email is not available | kagi |
+| `KAGI-0021` | 409 | The last active tenant-admin keeps the profile | kagi |
+| `KAGI-0022` | 409 | People have the profile | kagi |
+| `KAGI-0023` | 409 | The second factor cannot be turned off in this tenant | kagi |
+| `KAGI-0024` | 403 | The IP is not in the tenant's allowlist | kagi |
+| `KAGI-0025` | 409 | The allowlist leaves out the caller's own IP | kagi |
+| `KAGI-0026` | 400 | The issuer does not answer a valid OpenID discovery document | kagi |
+| `KAGI-0027` | 409 | Logo upload is off: the installation has no branding bucket | kagi |
+| `KAGI-0028` | 415 | The logo must be a PNG, JPEG or WebP image | kagi |
+| `KAGI-0029` | 413 | The logo is larger than 512 KiB | kagi |
+| `KAGI-0030` | 400 | The logo must be from 32x32 to 1024x1024 pixels | kagi |
+| `KAGI-0031` | 401 | The reset link expired or was already used; ask for a new one | kagi |
+| `KAGI-0040` | 409 | Another tenant of the installation verified the domain | kagi |
+| `KAGI-0041` | 400 | The domain is a public email domain or a public suffix | kagi |
+| `KAGI-0042` | 409 | The domain does not answer the TXT record of its challenge | kagi |
+| `KAGI-0043` | 409 | The email's domain has no single sign-on | kagi |
+| `KAGI-0045` | 409 | SSO can be required only with a provider on the console, a verified domain and an active tenant-admin with the emergency access and the second factor | kagi |
+| `KAGI-0046` | 409 | The person is the last emergency access of a tenant that requires SSO | kagi |
+| `KANRI-0001` | 403 | Platform tenant required | kanri |
+| `KANRI-0002` | 409 | Invalid tenant transition | kanri |
+| `KANRI-0003` | 403 | Multi-factor authentication required | kanri |
+| `KANRI-0004` | 409 | Close request cannot be approved | kanri |
+| `KANRI-0005` | 404 | Tenant not found | kanri |
+| `KANRI-0006` | 404 | Plan not found | kanri |
+| `KANRI-0007` | 409 | Plan already exists | kanri |
+| `KANRI-0008` | 403 | Customer tenant token required | kanri |
+| `KIROKU-0001` | 422 | Invalid settings | kiroku |
+| `KIROKU-0002` | 409 | Export not ready | kiroku |
+| `KIROKU-0003` | 410 | Export expired | kiroku |
+| `KIROKU-0004` | 409 | Exports unavailable | kiroku |
+| `KUMI-0001` | 400 | Validation failed | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0002` | 401 | Unauthenticated | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0003` | 403 | Module not contracted | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0004` | 403 | Insufficient scope | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0005` | 404 | Resource not found | kagi, kiroku, kura, nagare |
+| `KUMI-0006` | 409 | Conflict | kagi, kanri, kura |
+| `KUMI-0007` | 400 | Idempotency-Key header is required | kanri, kura |
+| `KUMI-0008` | 422 | Idempotency-Key reused with a different request | kanri, kura |
+| `KUMI-0009` | 409 | Request with this Idempotency-Key is in progress | kanri, kura |
+| `KUMI-0010` | 400 | Invalid field | kanri |
+| `KUMI-0011` | 400 | Invalid cursor | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0012` | 429 | Quota exceeded | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0013` | 401 | Tenant not resolved | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0014` | 500 | Internal error | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0015` | 503 | Service unavailable | kagi, kanri, kiroku, kura, nagare |
+| `KUMI-0017` | 403 | License expired | kura, nagare |
+| `KURA-0001` | 422 | Insufficient funds | kura |
+| `KURA-0002` | 422 | Account blocked | kura |
+| `KURA-0003` | 409 | Hold already settled | kura |
+| `KURA-0004` | 422 | Unbalanced transaction | kura |
+| `KURA-0005` | 422 | Asset mismatch | kura |
+| `KURA-0006` | 409 | Transaction already reversed | kura |
+| `KURA-0007` | 422 | Transaction not reversible | kura |
+| `KURA-0008` | 422 | Unknown account | kura |
+| `KURA-0009` | 422 | Unknown asset | kura |
+| `KURA-0010` | 422 | Unknown route | kura |
+| `KURA-0011` | 422 | Legs do not match the route | kura |
+| `KURA-0012` | 422 | Commit exceeds the held amount | kura |
+| `KURA-0013` | 422 | Amount overflow | kura |
+| `KURA-0014` | 422 | Unknown ledger | kura |
+| `KURA-0015` | 409 | Invalid account status transition | kura |
+| `KURA-0016` | 422 | Account closed | kura |
+| `KURA-0017` | 422 | Account has a pending balance or holds | kura |
+| `KURA-0018` | 422 | Reversal exceeds the original | kura |
+| `KURA-0019` | 422 | Route inactive | kura |
+| `KURA-0020` | 422 | Unbalanced route | kura |
+| `KURA-0021` | 422 | Unknown holder | kura |
+| `KURA-0022` | 422 | Route does not consume the hold | kura |
+| `KURA-0023` | 422 | Fee package does not match the route | kura |
+| `KURA-0024` | 409 | Scheduled transaction not pending | kura |
+| `NAGARE-0001` | 422 | Invalid webhook URL | nagare |
+| `NAGARE-0002` | 422 | Unknown event type | nagare |
+| `NAGARE-0003` | 422 | Subscription limit reached | nagare |
+| `NAGARE-0004` | 409 | Delivery not retryable | nagare |
+| `NAGARE-0005` | 410 | Cursor expired | nagare |
+| `NAGARE-0006` | 409 | Subscription disabled | nagare |
+| `NAGARE-0007` | 422 | Event type not subscribed | nagare |

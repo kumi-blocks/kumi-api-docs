@@ -1,0 +1,157 @@
+---
+title: "Fluxo de um lançamento no ledger"
+description: "Do POST /kura/v1/transactions até a leitura do resultado: autenticação, idempotência, lançamento, saldos, evento publicado e leitura depois da escrita."
+---
+
+Esta página segue um `POST /kura/v1/transactions` do pedido ao dado lido na `query-api`. A escrita é uma transação de banco só. A leitura vem depois, por evento. O desenho dos componentes está na [visão geral do Kura](/arquitetura/kura/visao-geral).
+
+## A escrita, de ponta a ponta
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Cliente
+  participant A as ledger-api
+  participant DB as Postgres de escrita
+
+  C->>A: POST /kura/v1/transactions com Idempotency-Key
+  A->>A: token, prova DPoP, MFA e revogação
+  A->>A: escopo kura:transactions:write
+  A->>A: tenant do tid e rate limit
+  A->>A: Idempotency-Key presente, corpo válido
+  A->>DB: BEGIN e set_config kumi.tenant_id
+  A->>DB: trava a chave de idempotência
+  alt chave já tem resposta guardada
+    DB-->>A: status e corpo da primeira vez
+    A-->>C: mesma resposta com Idempotent-Replayed true
+  else primeira vez
+    A->>DB: SAVEPOINT
+    A->>DB: confere ledger, ativos e contas, trava contas com FOR SHARE
+    A->>DB: trava os saldos com FOR UPDATE, em ordem fixa
+    A->>A: aplica as pernas e confere o piso de cada saldo
+    A->>DB: grava transaction, entries, operations e saldos
+    A->>DB: grava o evento na outbox
+    A->>DB: guarda a resposta da chave
+    A->>DB: COMMIT
+    A-->>C: 201 com a transação e a version de cada entrada
+  end
+```
+
+<Steps>
+  <Step title="Pedido">
+    O cliente manda `POST /kura/v1/transactions` com `Idempotency-Key`, `Authorization: DPoP <token>` e o header `DPoP` com a prova. O corpo traz `ledger_id` e, ou `legs` (de 2 a 100 pernas), ou `route_code` com `amount` e `accounts`, nunca os dois. O valor de cada perna é uma string com um inteiro positivo na menor unidade do ativo. A borda manda o `POST` para a `ledger-api`, porque todo método que não é `GET` é da superfície `write`.
+  </Step>
+  <Step title="Token e escopo">
+    O `kumi-auth` valida o token localmente contra o JWKS do Kagi: só `ES256`, e `iss`, `aud` e `exp` conferidos. Como `kura:transactions:write` é um escopo de dinheiro, o token precisa ser DPoP (RFC 9449), e o de pessoa precisa provar MFA (ADR 16). Também recusa um token emitido antes de uma revogação do tenant, do `sub` ou do `client_id`. Depois confere o escopo da rota, que vem do contrato gerado. Uma rota sem escopo declarado é negada.
+  </Step>
+  <Step title="Tenant e rate limit">
+    O tenant vem só do claim `tid`, e o registro do Kanri o admite ou não. Depois o rate limit, com bucket por `tid:kura`. A ordem é a do ADR 02: token, escopo, tenant, rate limit.
+  </Step>
+  <Step title="Cabeçalho e corpo">
+    O middleware da operação responde `KUMI-0007` se faltar `Idempotency-Key`, antes de o huma ler o corpo. Depois vem a validação do schema e as regras que o schema não expressa (`buildPosting`, em `internal/ledger/httpapi`): `legs` junto de `route_code` é erro de campo, e um valor que não cabe em 64 bits é `KURA-0013`.
+  </Step>
+  <Step title="Idempotência">
+    O caso de uso (`CreateTransaction`) calcula o hash SHA-256 do pedido e abre a transação de banco com o tenant no `set_config`. A primeira coisa dentro dela é a chave de idempotência: um `pg_try_advisory_xact_lock` por tenant, operação e chave, e a leitura da resposta guardada. Veja [Idempotência e paginação](/arquitetura/kura/conceitos/idempotencia-e-paginacao).
+  </Step>
+  <Step title="Lançamento">
+    Dentro de um savepoint, o `bookkeeper` prepara o lançamento: resolve a rota e as tarifas, se houver (o `fees` adiciona pernas `kind = fee`), confere que as pernas fecham em zero por ativo, que o ledger e os ativos existem e que as contas estão ativas. As contas são lidas com `FOR SHARE`, em ordem de id. Veja [Contas e lançamentos](/arquitetura/kura/conceitos/contas-e-lancamentos).
+  </Step>
+  <Step title="Saldos">
+    Os saldos das pernas são travados com `FOR UPDATE`, ordenados por conta, ativo e chave, o que evita deadlock entre lançamentos. Um saldo que nunca foi usado é criado na hora. Cada perna soma ou subtrai do `posted` conforme o lado normal da conta e sobe a `version` do saldo em um. No fim, cada saldo passa pelo piso: o disponível (`posted` menos `on_hold`) só pode ficar abaixo do que estava se ainda ficar acima do piso (zero, ou o limite de cheque especial). Sem fundos, é `KURA-0001` e nada é lançado.
+  </Step>
+  <Step title="Gravação">
+    `SaveTransaction` insere, no mesmo banco, a `transactions` (id UUIDv7, `created_at` do relógio do processo), o `external_id` em `transaction_external_ids` (único por tenant; repetido é `KUMI-0006`), as `entries`, uma `operations` por entrada com os saldos antes e depois e a versão, e atualiza os `balances`. A atualização confere a versão esperada, então um saldo que mudou debaixo da trava é erro.
+  </Step>
+  <Step title="Evento">
+    Ainda na mesma transação, o Kura grava na `outbox` o evento `kura.transaction.created.v1` do tópico `kura.transaction.v1`, com o corpo da transação e os headers de trace e de ator (`user` ou `app`, vindo do token).
+  </Step>
+  <Step title="Resposta">
+    A resposta é guardada em `idempotency_keys` (vale 7 dias) e a transação faz `COMMIT`. O cliente recebe `201` com a transação, e cada entrada traz `balance_before`, `balance_after` e a `version` do saldo. `Idempotent-Replayed` só aparece num replay.
+  </Step>
+</Steps>
+
+### O que recusa em cada passo
+
+| Passo | Resposta |
+|---|---|
+| Token ausente, forjado, vencido, sem DPoP, sem MFA, revogado | `401` `KUMI-0002` |
+| Tenant fora do registro, ou ainda não ativo | `401` `KUMI-0013` |
+| Falta o escopo da rota | `403` `KUMI-0004` |
+| Tenant sem o produto contratado, ou com uso bloqueado | `403` `KUMI-0003` e `KUMI-0016` |
+| Acima da cota | `429` `KUMI-0012` |
+| Sem `Idempotency-Key` | `400` `KUMI-0007` |
+| Corpo inválido | `400` `KUMI-0001` com `errors[]` |
+| Mesma chave, outro corpo | `422` `KUMI-0008` |
+| Mesma chave ainda em andamento | `409` `KUMI-0009` |
+| Pernas que não fecham, conta bloqueada ou fechada, ativo, ledger ou rota desconhecidos | `422` `KURA-0004`, `KURA-0002`, `KURA-0016`, `KURA-0009`, `KURA-0014`, `KURA-0010` |
+| Sem saldo | `422` `KURA-0001` |
+| `external_id` já usado | `409` `KUMI-0006` |
+| Deadlock ou falha de serialização | o Kura repete a transação até 3 vezes; depois, `409` `KUMI-0006` |
+
+## Do evento à leitura
+
+A resposta já saiu. O que falta é a leitura.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant DB as Postgres de escrita
+  participant R as outbox-worker
+  participant K as Redpanda
+  participant P as projector-worker
+  participant RD as Postgres de leitura
+  participant Q as query-api
+  participant C as Cliente
+  participant N as Nagare e Kiroku
+
+  R->>DB: lê as mensagens pendentes da outbox do tenant
+  R->>K: publica kura.transaction.created.v1
+  R->>DB: marca como publicada
+  K->>P: entrega o evento
+  K->>N: entrega o evento
+  P->>RD: grava transactions, statement_entries e balance_changes
+  P->>RD: avança o saldo e a version
+  C->>Q: GET balances com min_version igual à version recebida
+  alt a projeção alcançou a version
+    Q-->>C: 200 com o saldo
+  else ainda não
+    Q-->>C: 409 KUMI-0006 com Retry-After 1
+  end
+```
+
+- O `outbox-worker` roda um loop por tenant do registro, que consulta a outbox a cada segundo, publica e marca a mensagem. Tenant novo ganha loop sem reiniciar. Se o Redpanda estiver fora, a mensagem fica pendente na outbox e é tentada de novo.
+- O `projector-worker` consome o tópico no grupo `core-kura-projector` e grava no schema `read`, no tenant do evento. Cada evento traz o estado do que mudou (o `balance_after` de cada perna), então aplicar não depende da ordem de chegada. A tabela `inbox` do schema `read` impede aplicar o mesmo evento duas vezes.
+- A `version` de um saldo no modelo de leitura só avança por versões contíguas. Uma versão que chega antes da anterior espera em `balance_changes` até a lacuna fechar, e o extrato só mostra até essa versão.
+- No commit de um hold, a mesma versão do saldo recebe dois eventos (`kura.transaction.created.v1` e `kura.hold.committed.v1`). Entre a chegada de um e do outro, a versão já aparece com um dos dois campos ainda atrasado.
+
+### Ler depois de escrever
+
+As leituras são `GET` da `query-api` e respondem do modelo de leitura. Sem cuidado, uma leitura logo depois da escrita pode ver a versão anterior, ou `404` para um recurso recém criado. Há duas saídas:
+
+1. **Use o corpo da resposta da escrita.** Ele já é o resultado, com as versões.
+2. **Mande `min_version`.** Passe a `version` que a escrita devolveu: a de uma entrada para ler o saldo (`GET /kura/v1/accounts/{account_id}/balances/{asset}`) ou o extrato, a da transação (`1`, que cresce a cada estorno) para `GET /kura/v1/transactions/{transaction_id}`. Se a projeção ainda não chegou lá, a resposta é `409` `KUMI-0006` com `Retry-After: 1`. Repita depois desse intervalo. Com `min_version` e recurso ainda não projetado, a resposta também é `409`, não `404`.
+
+`GET .../balances/{asset}` aceita ainda `at` (RFC 3339) para o saldo naquele instante. Junto com `min_version`, a projeção precisa alcançar a versão primeiro, e a `version` da resposta pode ser menor que a pedida.
+
+## Variações do mesmo fluxo
+
+| Variação | O que muda |
+|---|---|
+| Lançamento por rota | `route_code`, `amount` e `accounts` no lugar de `legs`. O servidor lê a rota na mesma transação, monta as pernas e adiciona as tarifas. A transação guarda `route_code` e `route_version` |
+| `noted: true` | Só registra: grava as `entries` sem `operations`, não trava nem muda saldo, não confere piso. A resposta tem `type: noted`, e o evento é o mesmo |
+| Estorno | `POST /kura/v1/transactions/{transaction_id}/reversal`, com o escopo próprio `kura:transactions:reverse`. Veja [Holds e estornos](/arquitetura/kura/conceitos/holds-e-estornos) |
+| Hold | A captura (`commit`) passa pelo mesmo núcleo de lançamento. Reservar e cancelar só movem `on_hold` |
+| Agendamento | `POST /kura/v1/scheduled-transactions` guarda o pedido. O worker `scheduler` lança na data, pelo mesmo núcleo |
+
+## Onde está no código
+
+| Passo | Pacote |
+|---|---|
+| Roteador, token, escopo, tenant | `internal/platform/httpkit` e a lib `kumi-auth` |
+| Corpo e operação | `internal/ledger/httpapi` |
+| Caso de uso e regras | `internal/ledger/command` e `internal/ledger/domain` |
+| SQL | `internal/ledger/adapters/postgres` |
+| Outbox e relay | lib `kumi-store` (`outbox`) e `kumi-events` (`relay`), ligados em `internal/platform/bootstrap` |
+| Projeção | `internal/projection/projector` e `internal/projection/query` |
+
+Os fontes estão em [`kura`](https://github.com/kumi-blocks/kura/tree/develop/internal/ledger).

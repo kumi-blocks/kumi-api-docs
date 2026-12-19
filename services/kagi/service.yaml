@@ -1,0 +1,6 @@
+name: kagi
+title: Identidade
+route_prefix: /
+version: 1.0.0
+source: kumi-blocks/kagi@29f2565aed5e058152c511a726fea4d4163b9d2a
+published_at: "2026-12-19"

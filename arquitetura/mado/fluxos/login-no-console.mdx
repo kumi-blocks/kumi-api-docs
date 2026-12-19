@@ -1,0 +1,233 @@
+---
+title: "Login no console"
+description: "Como uma pessoa entra no Mado: pela API de login do Kagi, com senha e segundo fator, ou pelo SSO do tenant."
+---
+
+O console tem uma URL de login só, `/sign-in`, igual para todos os clientes. A pessoa digita o email, e o Kagi descobre o tenant. Não há seletor de organização nem o tenant na URL (links antigos com `/t/<tenant>/...` redirecionam para o mesmo caminho sem o prefixo).
+
+O desenho está no [ADR 30](https://github.com/kumi-blocks/architecture/blob/develop/adr/30-login-no-console-pela-api-do-kagi.md) (API de login do Kagi) e no [ADR 34](https://github.com/kumi-blocks/architecture/blob/develop/adr/34-login-no-console-pelo-sso-do-tenant.md) (SSO do tenant).
+
+## Como é montado
+
+A tela de login é da SPA (`web/src/routes/sign-in`). O Mado não redireciona o navegador para uma página do Kagi: ele conduz cada passo pela `/v1/sign-in/*` do Kagi, chamada como o cliente `console` da plataforma. A senha e os códigos passam pelo BFF direto para o Kagi e não ficam em banco, log nem trace.
+
+Quando o Kagi termina o login, ele devolve um código de autorização e o `client_id` do app do tenant (`<tid>.console`). Só nesse momento o Mado sabe o tenant. Ele troca o código no endpoint de token, com PKCE, `private_key_jwt` e uma prova DPoP da chave que nasceu junto com o login. Essa chave vira a chave DPoP da sessão.
+
+O que o navegador guarda:
+
+| Cookie | Quando | `SameSite` | Vida |
+|---|---|---|---|
+| `__Host-mado-login` | durante o login. Leva só o id do fluxo | `Strict` | 10 min |
+| `__Host-mado-sso` | só na ida ao provedor de SSO | `Lax` | 10 min |
+| `__Host-mado` | depois do login. Leva só o id da sessão | `Strict` | até 8 h |
+
+O `__Host-mado-sso` é o único `Lax`, porque a volta do provedor é uma navegação vinda de outro site, que não carrega cookie `Strict`.
+
+### O fluxo em andamento
+
+Cada login é uma linha de `sign_in_flows` no Postgres do Mado. Só o hash do id fica no banco, e o id vive no cookie. A linha guarda:
+
+- o token CSRF dos passos do login;
+- o verificador PKCE, o `nonce` e a chave DPoP da futura sessão (o verificador e a chave, cifrados);
+- o email, o estágio e o `return_to`;
+- o token do fluxo do Kagi (`flow_token`, cifrado), que nunca chega ao navegador;
+- o hash do `state` do SSO, no estágio `sso`.
+
+O fluxo vale 10 min (`LoginLifetime`). A limpeza apaga o que passou disso.
+
+Estágios (`domain.SignInStage`):
+
+```mermaid
+stateDiagram-v2
+  [*] --> email: GET /bff/sign-in
+  email --> password: discover
+  password --> password_change: senha temporária
+  password --> mfa_setup: sem autenticador
+  password --> mfa: com autenticador
+  password --> sso: sso/start
+  password_change --> mfa_setup
+  password_change --> mfa
+  sso --> mfa_setup: volta do provedor
+  sso --> mfa: volta do provedor
+  mfa_setup --> done: mfa/confirm
+  mfa --> done: mfa/verify
+  password --> done: senha basta
+  sso --> done: SSO basta
+  done --> [*]
+```
+
+O estágio `done` não é gravado: nele a linha do fluxo é apagada e a sessão é criada na mesma transação. Cada passo só é aceito no estágio certo (`password-change` em `password_change`, `mfa/setup` e `mfa/confirm` em `mfa_setup`, `mfa/verify` em `mfa`). Quem decide se o segundo fator é pedido é o Kagi. O Mado só segue o `next` que ele devolve.
+
+## Login com email e senha
+
+<Steps>
+  <Step title="Abrir o login">
+    `GET /bff/sign-in?return_to=...` cria o fluxo, gera o verificador PKCE, o `nonce` e a chave DPoP da futura sessão, grava o cookie `__Host-mado-login` e devolve o `csrf_token` dos passos. O `return_to` precisa ser um caminho do console (começa com `/`, não com `//`). Senão: `MADO-0006`.
+  </Step>
+  <Step title="Descobrir como o email entra">
+    `POST /bff/sign-in/discover` pergunta ao Kagi (`/v1/sign-in/discover`) e devolve `password`, `sso`, `passkey` e `password_reset`. O Kagi responde igual para um email que não conhece, então a resposta não diz se a pessoa existe.
+  </Step>
+  <Step title="Senha">
+    `POST /bff/sign-in/password` manda email, senha, o desafio PKCE (S256), o `nonce` e o thumbprint da chave DPoP ao Kagi. Senha errada e pessoa desconhecida respondem igual.
+  </Step>
+  <Step title="Troca da senha temporária">
+    Com senha temporária, o Kagi devolve `password_change`, e `POST /bff/sign-in/password-change` define a senha nova. Isso vem antes do cadastro do segundo fator.
+  </Step>
+  <Step title="Segundo fator">
+    Sem autenticador, `POST /bff/sign-in/mfa/setup` devolve o segredo TOTP e a `otpauth_url` (o navegador desenha o QR code), e `POST /bff/sign-in/mfa/confirm` confirma com o primeiro código, finaliza o login e devolve os códigos de recuperação, uma vez só. Com autenticador, `POST /bff/sign-in/mfa/verify` recebe o código ou um código de recuperação (um dos dois).
+  </Step>
+  <Step title="Sessão">
+    Com o código do Kagi, o Mado troca por tokens, confere o id token e abre a sessão. O navegador recebe `__Host-mado` e perde `__Host-mado-login`.
+  </Step>
+</Steps>
+
+```mermaid
+sequenceDiagram
+  participant B as Navegador
+  participant M as Mado BFF
+  participant K as Kagi
+  B->>M: GET /bff/sign-in
+  M-->>B: cookie __Host-mado-login e csrf_token
+  B->>M: POST /bff/sign-in/discover
+  M->>K: POST /v1/sign-in/discover
+  K-->>M: password, sso, passkey
+  M-->>B: formas de entrar
+  B->>M: POST /bff/sign-in/password
+  M->>K: POST /v1/sign-in/password com code_challenge, nonce, dpop_jkt
+  K-->>M: next mfa e flow_token
+  M-->>B: next mfa
+  B->>M: POST /bff/sign-in/mfa/verify
+  M->>K: POST /v1/sign-in/mfa/verify
+  K-->>M: code e client_id tid.console
+  M->>K: token endpoint com code, verifier, private_key_jwt e DPoP
+  K-->>M: access, refresh e id token
+  M->>M: confere id token e grava a sessão
+  M-->>B: Set-Cookie __Host-mado, next done
+  B->>M: GET /bff/me
+```
+
+Todas as chamadas do Mado a `/v1/sign-in/*` levam o cabeçalho `Kumi-Client-Assertion`: um JWT ES256 assinado na hora, com validade de 1 min, que leva o IP e o user agent do navegador dentro. O Kagi usa essas claims para limites, bloqueio e lista de IPs. Os limites e o bloqueio por email são dele, e valem igual para email que não existe.
+
+### O que o Mado confere no fim
+
+Depois da troca do código, o Mado valida o id token contra as chaves do Kagi (`jwks_uri` do discovery): emissor, audiência `<tid>.console`, `nonce` do fluxo e `tid` igual ao do `client_id` devolvido. Falhou, `MADO-0005`. A pessoa só entra se tudo bater.
+
+O Mado cria a sessão com a área (`platform` se o `tid` é `MADO_PLATFORM_TENANT_ID`, senão `tenant`), o `amr` do id token (ou do access token) e 8 h de vida. O `redirect_uri` usado na troca é fixo (`<MADO_PUBLIC_ORIGIN>/bff/callback`): o código não volta por um redirecionamento do navegador, então o Mado não tem rota nesse caminho.
+
+## Login pelo SSO do tenant
+
+Quando o `discover` devolve um provedor (`sso` com `id` e `display_name`), a tela mostra o botão do provedor. O Kagi acha o provedor pelo domínio verificado do email, nunca pelo que o chamador pede.
+
+<Steps>
+  <Step title="Ida ao provedor">
+    `POST /bff/sign-in/sso/start` pede ao Kagi (`/v1/sign-in/sso/start`) a requisição de autorização do provedor, com o desafio PKCE, o `nonce` e o thumbprint DPoP do fluxo. O Mado guarda o `flow_token` do Kagi e o hash do `state`, passa o fluxo ao estágio `sso`, grava o cookie `__Host-mado-sso` e responde `authorize_url` em JSON. A SPA navega até ela, porque um `fetch` não segue um redirecionamento entre sites.
+  </Step>
+  <Step title="Volta do provedor">
+    O provedor devolve o navegador em `GET /bff/sso/callback` com `code` e `state` (ou `error`). Essa é a URL que o admin cadastra no provedor. Sem o cookie de um fluxo vivo no estágio `sso`, ou com outro `state` (comparado em tempo constante), o Mado não chama o Kagi.
+  </Step>
+  <Step title="Conclusão no Kagi">
+    O Mado manda `flow_token`, `state` e `code` (ou o `error`, para a auditoria do Kagi) a `/v1/sign-in/sso/finish`. O Kagi troca o código no provedor e acha a pessoa, que já tem de ter sido convidada. O Kagi devolve o próximo passo, como depois da senha.
+  </Step>
+  <Step title="Segundo fator ou sessão">
+    Se faltar o segundo fator, o callback redireciona para `/sign-in?sso=continue`. A SPA chama `GET /bff/sign-in/flow` para saber o estágio e pegar o token CSRF, e segue com `mfa/setup` ou `mfa/verify`. Se já houver código, o Mado abre a sessão e redireciona para o `return_to`.
+  </Step>
+</Steps>
+
+```mermaid
+sequenceDiagram
+  participant B as Navegador
+  participant M as Mado BFF
+  participant K as Kagi
+  participant P as Provedor do tenant
+  B->>M: POST /bff/sign-in/discover
+  M->>K: POST /v1/sign-in/discover
+  K-->>M: sso com id e display_name
+  M-->>B: mostra o botão do provedor
+  B->>M: POST /bff/sign-in/sso/start
+  M->>K: POST /v1/sign-in/sso/start
+  K-->>M: authorize_url, flow_token, state
+  M-->>B: authorize_url e cookie __Host-mado-sso
+  B->>P: navega até authorize_url
+  P-->>B: redireciona para /bff/sso/callback com code e state
+  B->>M: GET /bff/sso/callback
+  M->>M: confere o cookie e o state
+  M->>K: POST /v1/sign-in/sso/finish
+  K-->>M: next mfa ou code
+  alt falta o segundo fator
+    M-->>B: 303 para /sign-in?sso=continue
+    B->>M: GET /bff/sign-in/flow
+    B->>M: POST /bff/sign-in/mfa/verify
+    M->>K: POST /v1/sign-in/mfa/verify
+    K-->>M: code e client_id
+    M->>K: token endpoint com code, verifier e DPoP
+    M-->>B: Set-Cookie __Host-mado e next done
+  else o provedor basta
+    M->>K: token endpoint com code, verifier e DPoP
+    M-->>B: Set-Cookie __Host-mado e 303 para o return_to
+  end
+```
+
+### Como o retorno é protegido
+
+- O callback é uma navegação vinda de outro site, então não leva o cabeçalho `X-Mado-CSRF`. O que o amarra ao navegador que começou é o cookie `__Host-mado-sso` e o `state`.
+- O Mado sempre apaga o cookie `__Host-mado-sso` na volta. Se o Kagi recusa, o fluxo também é apagado, porque o código do provedor vale uma vez.
+- Um erro volta para `/sign-in?sso_error=<motivo>`, e o motivo é só `expired`, `unavailable`, `address`, `locked` ou `failed`. A tela nunca diz qual conferência falhou, para o retorno não virar um oráculo de quem foi convidado.
+- O callback passa pelo mesmo limite por endereço dos passos do login.
+
+### Senha de emergência
+
+Num tenant que exige SSO, o `discover` devolve `password: false` com o provedor. A tela mostra o botão do provedor e um link discreto de acesso de emergência com senha, que abre o formulário de senha. O link aparece para todo email desse domínio. A política de SSO e a marca de emergência são do Kagi (ver [ADR 34](https://github.com/kumi-blocks/architecture/blob/develop/adr/34-login-no-console-pelo-sso-do-tenant.md)). O Mado aceita a senha a partir do estágio `password` ou `sso`.
+
+O segundo fator depois do SSO é o TOTP do Kagi, quando a política do tenant o pede. O `amr` do provedor não conta (ADR 34).
+
+## Recuperar a senha
+
+Quando o `discover` devolve `password_reset: true`, a tela mostra "Esqueci a senha".
+
+- `POST /bff/sign-in/password-reset` pede o link ao Kagi e responde sempre `202`, exista a conta ou não.
+- O link do email leva o token no fragmento da URL de `/reset-password`. `POST /bff/sign-in/password-reset/confirm` manda o `reset_token` e a senha nova. Link usado ou vencido é `MADO-0018`, senha fora da política é `MADO-0016`.
+
+## Depois do login
+
+A SPA lê `GET /bff/me` antes de abrir qualquer tela do console. Sem sessão (`MADO-0002`), vai para `/sign-in?return_to=<caminho atual>` e volta ao mesmo lugar depois.
+
+### Segundo fator pedido depois (`MADO-0001`)
+
+O Kagi põe `mfa` no `amr` do token quando o login passou pelo segundo fator, e o Mado só pede a confirmação a quem não o tem. Se uma operação de dinheiro (permissão marcada como dinheiro ou `step_up`) chega com uma sessão sem `mfa`, o BFF não envia a chamada ao produto e responde `401` com `MADO-0001`. Um `401` do produto com `insufficient_user_authentication` vira o mesmo erro.
+
+A SPA então guarda os rascunhos dos formulários abertos, chama `POST /bff/logout` e abre o login com o email já preenchido, no mesmo `return_to`. Com o segundo fator desligado pelo tenant, o Mado não pede essa confirmação.
+
+### Sair
+
+`POST /bff/logout` revoga o refresh token no Kagi (com o `private_key_jwt` do app do tenant), apaga a sessão e o cookie, e responde `204`. Uma revogação que falha é registrada em log e não mantém a pessoa logada. O Kagi não guarda sessão no navegador, então não há redirecionamento ao Kagi. No SSO também não há logout no provedor.
+
+## Erros do login
+
+| Código | Status | Quando |
+|---|---|---|
+| `MADO-0001` | 401 | segundo fator necessário |
+| `MADO-0002` | 401 | sem sessão |
+| `MADO-0003` | 403 | `Origin` ou `X-Mado-CSRF` errado |
+| `MADO-0005` | 400 | login recusado, id token inválido ou email inválido |
+| `MADO-0006` | 400 | `return_to` fora do console |
+| `MADO-0007` | 502 | Kagi indisponível ou resposta fora do contrato |
+| `MADO-0011` | 400 | fluxo vencido ou passo fora de ordem; a SPA recomeça |
+| `MADO-0012` | 403 | senha temporária vencida |
+| `MADO-0013` | 429 | muitas tentativas (limite do Mado ou bloqueio do Kagi) |
+| `MADO-0014` | 400 | código do segundo fator errado |
+| `MADO-0015` | 403 | tenant suspenso ou encerrado |
+| `MADO-0016` | 400 | senha fora da política |
+| `MADO-0017` | 403 | a lista de IPs do tenant não admite este endereço |
+| `MADO-0018` | 400 | link de recuperação vencido ou já usado |
+| `MADO-0019` | 409 | o domínio do email não tem SSO |
+
+O Mado traduz os códigos do Kagi nesses e nunca repassa o texto do Kagi ao navegador.
+
+## No código
+
+- Passos e guardas: [`internal/console/httpapi`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/httpapi) (`sign_in.go`, `sso.go`, `guard.go`)
+- Casos de uso: [`internal/console/command`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/command) (`sign_in.go`, `sso.go`, `logout.go`)
+- Cliente do Kagi: [`internal/console/adapters/kagi`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/adapters/kagi)
+- Tela: [`web/src/routes/sign-in`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/sign-in)
+
+Para o modelo da sessão e as defesas do navegador, veja a [visão geral do Mado](/arquitetura/mado/visao-geral).

@@ -1,0 +1,250 @@
+---
+title: "Entrega e reentrega"
+description: "Estados da entrega, retentativas, circuito, desligamento automático, leitura por cursor, recuperação e como o cliente verifica a assinatura."
+---
+
+O Nagare entrega pelo menos uma vez. Uma entrega que falha é tentada de novo por uma agenda, uma assinatura que falha demais é protegida por um circuito e depois desligada, e o cliente tem quatro formas de pedir de novo o que perdeu. Em todas, o `webhook-id` é o id do evento, então o receptor deduplica por ele.
+
+## Estados da entrega
+
+Uma entrega é a ligação entre um evento e uma assinatura. Ela tem três estados:
+
+| Estado | Significa |
+|---|---|
+| `pending` | Espera a próxima tentativa (`next_attempt_at`) ou está sendo enviada agora |
+| `delivered` | O endpoint respondeu `2xx` |
+| `dead` | A validade de 72 h acabou sem sucesso |
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: a ingestão cria a entrega
+    pending --> pending: falha, nova tentativa agendada
+    pending --> delivered: o endpoint responde 2xx
+    pending --> dead: passou a validade de 72 h
+    dead --> pending: retry, replays, recover ou redeliver
+    delivered --> pending: recover ou redeliver
+    delivered --> [*]: apagada pela limpeza depois de 30 dias
+    dead --> [*]: apagada pela limpeza depois de 30 dias
+```
+
+A validade (`expires_at`) é contada a partir da criação da entrega (`NAGARE_DELIVERY_MAX_AGE`, padrão 72 h). Há dois caminhos para `dead`: uma tentativa que falha depois da validade, e o worker `cleanup`, que marca como `dead` toda entrega `pending` vencida. O segundo cobre as entregas que nunca são tentadas, como as de uma assinatura pausada ou desligada.
+
+## Estados da assinatura
+
+```mermaid
+stateDiagram-v2
+    [*] --> active: criada
+    active --> paused: PATCH status paused
+    paused --> active: PATCH status active
+    active --> disabled: 410 Gone ou 5 dias de falha
+    disabled --> active: PATCH status active
+    disabled --> paused: PATCH status paused
+```
+
+| Status | Cria entregas novas | Envia |
+|---|---|---|
+| `active` | sim | sim |
+| `paused` | sim, e elas esperam | não |
+| `disabled` | não | não |
+
+O `PATCH` só aceita `active` e `paused`: `disabled` só o Nagare coloca. Voltar de `disabled` zera a contagem de falhas e o circuito.
+
+## Uma tentativa
+
+O worker envia o `POST` fora de qualquer transação e depois grava o resultado em outra, só se o lease da entrega ainda for dele. Isso decide o próximo estado:
+
+| Resultado | Efeito |
+|---|---|
+| `2xx` | A entrega vira `delivered`. A assinatura volta a "saudável": zera as falhas, fecha o circuito e apaga o início da sequência de falhas |
+| Outro status, timeout de 10 s, erro de rede ou redirecionamento | Falha. Se a validade já passou, a entrega vira `dead`; senão volta a `pending` com a próxima tentativa agendada |
+
+Cada tentativa deixa uma linha em `delivery_attempts` (status HTTP, duração, erro), visível em `GET /nagare/v1/subscriptions/{subscription_id}/deliveries/{delivery_id}`. O histórico sobrevive a `retry`, `replays`, `recover` e `redeliver`: a numeração das tentativas continua.
+
+Se o worker morre depois de enviar e antes de gravar, o lease de 30 s expira e a entrega é enviada de novo, com o mesmo `webhook-id`.
+
+## Agenda de retentativa
+
+A tentativa de número `n` falha e agenda a próxima com o intervalo `n` desta lista; depois da sétima, o último valor se repete:
+
+| Tentativa que falhou | Espera até a próxima |
+|---|---|
+| 1 | 30 s |
+| 2 | 2 min |
+| 3 | 10 min |
+| 4 | 30 min |
+| 5 | 1 h |
+| 6 | 2 h |
+| 7 em diante | 4 h |
+
+Cada intervalo leva um jitter de até 20% para mais ou menos. Se a resposta traz `Retry-After` (em segundos ou como data HTTP), o intervalo nunca fica menor que ele, limitado a 4 h. A agenda e o jitter são configuráveis (`NAGARE_RETRY_SCHEDULE`, `NAGARE_RETRY_JITTER`).
+
+## Circuito por assinatura
+
+O circuito protege um endpoint que está falhando e poupa tentativas das outras entregas.
+
+- A assinatura conta as falhas seguidas, de qualquer entrega dela.
+- Com 5 falhas seguidas (`NAGARE_CIRCUIT_THRESHOLD`), o circuito abre: nenhuma entrega da assinatura é pega até `blocked_until`. A espera começa em 30 s e dobra a cada falha nova, até 30 min.
+- Depois da espera, o Nagare sonda com uma entrega por vez em vez das 4 normais (`NAGARE_MAX_IN_FLIGHT`). Um `2xx` fecha o circuito de vez.
+- As entregas que esperam não gastam tentativas. Elas só vencem pela validade de 72 h.
+- Reviver entregas com `retry` (de uma `dead`), `replays`, `recover` ou `redeliver` fecha o circuito na hora (limpa `blocked_until`).
+
+## Desligamento automático
+
+Uma assinatura vai para `disabled` quando acontece uma destas:
+
+| Motivo (`disabled_reason`) | Quando |
+|---|---|
+| `endpoint_gone` | O endpoint responde `410 Gone`. É na hora, na primeira resposta |
+| `failing` | A sequência de falhas dura 5 dias ou mais (`NAGARE_DISABLE_AFTER`, padrão 120 h) |
+
+A sequência começa na primeira falha (`failing_since`). Um sucesso a zera. Um silêncio de mais de 24 h entre duas falhas também a reinicia: sem isso, um endpoint que falhou uma vez numa segunda e só recebeu evento no sábado seguinte seria desligado na primeira tentativa de sábado (ADR 18). Enquanto há entrega pendente, o Nagare tenta pelo menos a cada 4 h, então uma falha real não fica 24 h sem tentativa.
+
+<Warning>
+Um endpoint que responde `410 Gone` desliga a assinatura na hora, mesmo que o `410` seja um erro transitório do lado do cliente. Responda `410` só quando a URL foi aposentada.
+</Warning>
+
+O desligamento acontece em uma única transação:
+
+1. A assinatura vira `disabled`, com `disabled_reason` e `disabled_at`.
+2. O evento `nagare.subscription.disabled.v1` entra pelo mesmo caminho da ingestão: ganha `seq`, aparece na leitura por cursor e gera entregas para as outras assinaturas do tenant que casam com o tipo. O `data` é a assinatura como o `GET` a devolve.
+3. Um fato `nagare.audit.recorded.v1` é gravado no outbox, com o ator `system`.
+
+Os eventos continuam sendo guardados em `events` durante o desligamento, e as entregas já pendentes ficam paradas até a validade. Para voltar, o cliente muda `status` para `active` e chama `recover` desde quando o endpoint parou, dentro dos 30 dias. Nada se perde no intervalo.
+
+## Retenção
+
+O Nagare guarda cada evento por 30 dias, contados de `received_at` (`NAGARE_RETENTION`, padrão 720 h). A leitura, o `recover` e o `redeliver` só enxergam o que está dentro da janela, mesmo que a limpeza ainda não tenha apagado o resto. O worker `cleanup` apaga, em lotes de 5 000, as entregas que terminaram e depois os eventos que nenhuma entrega aponta.
+
+## Leitura por cursor
+
+`GET /nagare/v1/events` devolve os eventos do tenant em ordem de chegada, tenham ou não passado por um webhook. O escopo é `nagare:events:read`.
+
+| Parâmetro | Regra |
+|---|---|
+| `cursor` | Opaco. Sem ele, a leitura começa no evento mais antigo da retenção |
+| `types` | Filtros como os das assinaturas: um tipo ou um prefixo terminado em `.*` (`kura.hold.*`) |
+| `limit` | De 1 a 500, padrão 100 |
+| `wait` | De 0 a 20 s. Com a página vazia, o Nagare tenta de novo a cada 500 ms até aparecer um evento ou acabar o tempo |
+
+A resposta é `data`, `next_cursor` e `has_more`. O `next_cursor` vem sempre, até numa página vazia: é por ele que o cliente continua amanhã. Cada item é o mesmo CloudEvent do webhook, mais o `seq`.
+
+O cursor é do cliente. O servidor não guarda nada, então pausar a leitura não pula eventos e dois leitores não disputam o cursor. Ele é amarrado ao filtro `types` e ao tenant do token: um cursor de outro filtro ou de outro tenant é `400 KUMI-0011`.
+
+Como o `seq` não tem buracos, o Nagare sabe se perdeu eventos sem guardar nada: se o cursor aponta para depois do número `S` e o menor `seq` ainda retido é maior que `S + 1`, os intermediários foram apagados pela retenção. Nesse caso a resposta é `410 NAGARE-0005 cursor_expired`, e o cliente recomeça sem cursor. O erro é explícito de propósito: devolver em silêncio a partir do mais antigo esconderia a perda.
+
+## Pedir de novo
+
+Quatro operações, todas com o escopo `nagare:deliveries:write`, mantêm o `webhook-id`:
+
+| Operação | Parte de | O que faz |
+|---|---|---|
+| `POST .../deliveries/{delivery_id}/retry` | Uma entrega | Uma `dead` volta a `pending` com tentativas e validade zeradas. Uma `pending` livre é movida para agora. Uma `delivered`, ou uma em envio agora, é `409 NAGARE-0004` |
+| `POST .../{subscription_id}/replays` | As entregas `dead` | Devolve a `pending` as `dead` cujo evento aconteceu em `[since, until)`, até 10 000 por chamada. Repetir é seguro: na segunda vez elas já são `pending` |
+| `POST .../{subscription_id}/recover` | Os eventos | Para cada evento retido em `[since, until)` que a assinatura recebe, cria a entrega se não existe e devolve a `pending` a que está `delivered` ou `dead`. Uma `pending` fica como está |
+| `POST /nagare/v1/events/{event_id}/redeliver` | Um evento | O mesmo efeito do `recover` para um evento e uma assinatura (`subscription_id` no corpo) |
+
+O `recover` e o `redeliver` partem do evento, não da entrega. Por isso alcançam o que `retry` e `replays` não alcançam: a entrega que nunca foi criada (assinatura desligada na época, filtro trocado, assinatura criada depois do evento) e a que já foi entregue. Eles vão até os 30 dias da retenção, não aos 72 h da entrega.
+
+Regras do `recover`:
+
+- `since` precisa estar dentro dos 30 dias, senão `400 KUMI-0001` no campo `body.since`. `until` é exclusivo e, se faltar, vale agora.
+- O período nunca começa antes da criação da assinatura: ela não recebe o que aconteceu antes de existir.
+- No máximo 10 000 eventos por chamada, em ordem de `time`. Com `has_more`, chame de novo com `since` igual a `next_since`.
+- Assinatura `disabled` responde `409 NAGARE-0006`: reative primeiro.
+
+Regras do `redeliver`: a assinatura precisa receber o tipo do evento (`422 NAGARE-0007`, troque o filtro antes), não pode estar `disabled` (`409 NAGARE-0006`), e um evento fora da retenção ou de outro tenant é `404`.
+
+<Note>
+`retry` e `replays` não olham o status da assinatura. Numa assinatura `paused` ou `disabled`, a entrega volta a `pending`, mas só é enviada quando a assinatura voltar a `active`.
+</Note>
+
+## Como o receptor verifica a assinatura
+
+O Nagare assina com [Standard Webhooks](https://www.standardwebhooks.com/), versão `v1`, então qualquer biblioteca do padrão serve. O que o receptor precisa fazer:
+
+<Steps>
+  <Step title="Guardar o segredo">
+    O segredo tem o formato `whsec_<base64>` e só aparece na criação da assinatura e na rotação. A chave do HMAC são os bytes do que vem depois de `whsec_`, decodificados de base64.
+  </Step>
+  <Step title="Ler o corpo cru">
+    Calcule sobre os bytes exatos que chegaram, antes de qualquer parse. Reserializar o JSON muda os bytes e quebra a assinatura.
+  </Step>
+  <Step title="Conferir o timestamp">
+    Rejeite se `webhook-timestamp` (segundos Unix) estiver a mais de 5 minutos do relógio local. O timestamp muda a cada tentativa; o `webhook-id` não.
+  </Step>
+  <Step title="Calcular e comparar">
+    O conteúdo assinado é `<webhook-id>.<webhook-timestamp>.<corpo>`. O HMAC-SHA256 desse texto, em base64, é comparado com cada item de `webhook-signature` que começa com `v1,`. Os itens são separados por espaço. Aceite se um bater, com comparação em tempo constante.
+  </Step>
+  <Step title="Deduplicar e responder">
+    Deduplique por `webhook-id` e responda `2xx` logo. O timeout do Nagare é de 10 s. Processe o trabalho pesado depois da resposta.
+  </Step>
+</Steps>
+
+Um verificador em Go, no mesmo formato que o Nagare usa para assinar:
+
+```go
+func verify(secret string, header http.Header, body []byte) bool {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	if err != nil {
+		return false
+	}
+	id, ts := header.Get("webhook-id"), header.Get("webhook-timestamp")
+	seconds, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || time.Since(time.Unix(seconds, 0)).Abs() > 5*time.Minute {
+		return false
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(id + "." + ts + "." + string(body)))
+	expected := mac.Sum(nil)
+	for _, signature := range strings.Fields(header.Get("webhook-signature")) {
+		version, value, ok := strings.Cut(signature, ",")
+		if !ok || version != "v1" {
+			continue
+		}
+		got, err := base64.StdEncoding.DecodeString(value)
+		if err == nil && hmac.Equal(got, expected) {
+			return true
+		}
+	}
+	return false
+}
+```
+
+### Rotação do segredo
+
+`POST /nagare/v1/subscriptions/{subscription_id}/secret/rotate` gera um segredo novo e o devolve uma vez. O anterior continua assinando junto com o novo por `overlap_seconds` (padrão 24 h, máximo 7 dias, `0` encerra o anterior na hora). Durante a sobreposição, `webhook-signature` leva duas assinaturas `v1`, e o receptor que aceita qualquer uma delas troca o segredo sem rejeitar entregas. A resposta traz `previous_secret_expires_at`. Rotacionar de novo derruba qualquer segredo mais antigo de uma vez.
+
+No banco, o segredo fica cifrado pela porta de chaves do `kumi-keys` (envelope `kk1.<provedor>.…`, uma DEK por segredo, com o tenant no contexto). O `dispatch` o decifra na hora de assinar. Se não consegue decifrar, a tentativa conta na agenda de retentativa, mas não abre o circuito do endpoint.
+
+## Configuração que afeta a entrega
+
+| Variável | Padrão | Para |
+|---|---|---|
+| `NAGARE_RETRY_SCHEDULE` | `30s,2m,10m,30m,1h,2h,4h` | Intervalos entre tentativas; o último se repete |
+| `NAGARE_RETRY_JITTER` | `0.2` | Variação de cada intervalo |
+| `NAGARE_DELIVERY_MAX_AGE` | `72h` | Validade até a entrega virar `dead` |
+| `NAGARE_CIRCUIT_THRESHOLD` | `5` | Falhas seguidas até o circuito abrir |
+| `NAGARE_CIRCUIT_BASE_DELAY`, `NAGARE_CIRCUIT_MAX_DELAY` | `30s`, `30m` | Espera do circuito: começa no primeiro e dobra até o segundo |
+| `NAGARE_DISABLE_AFTER` | `120h` | Duração da sequência de falhas até desligar |
+| `NAGARE_MAX_IN_FLIGHT` | `4` | Envios ao mesmo tempo por assinatura |
+| `NAGARE_DISPATCH_CONCURRENCY` | `32` | Envios ao mesmo tempo no processo |
+| `NAGARE_SEND_TIMEOUT`, `NAGARE_LEASE` | `10s`, `30s` | Timeout do envio e lease da entrega; o lease precisa ser maior que o timeout |
+| `NAGARE_RETENTION` | `720h` | Idade em que eventos e entregas são apagados e janela de leitura e recuperação |
+
+O silêncio de 24 h que reinicia a sequência de falhas não é configurável.
+
+## No código
+
+- Regras de retentativa, circuito, desligamento e assinatura: [`internal/webhooks/domain`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/domain) (`retry.go`, `disable.go`, `signature.go`, `secret.go`, `stream.go`).
+- Despacho e recuperação: [`internal/webhooks/command`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/command) (`dispatch_deliveries.go`, `recover_events.go`, `redeliver_event.go`, `retry_delivery.go`, `replay_dead_deliveries.go`).
+- Consultas SQL de lease, circuito e cursor: [`internal/webhooks/adapters/postgres`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/adapters/postgres).
+- Decisão: [ADR 18](https://github.com/kumi-blocks/architecture/blob/develop/adr/18-nagare-leitura-por-cursor-recuperacao-e-reentrega.md).
+
+<CardGroup cols={2}>
+  <Card title="Eventos e webhooks" href="/arquitetura/nagare/fluxos/eventos-e-webhooks">
+    O caminho do evento até o endpoint.
+  </Card>
+  <Card title="Visão geral do Nagare" href="/arquitetura/nagare/visao-geral">
+    Componentes, banco e dependências.
+  </Card>
+</CardGroup>

@@ -1,0 +1,64 @@
+---
+title: "Como os módulos se conectam"
+description: "O token, o registro de tenants, os eventos e a trilha de auditoria que ligam os serviços da Kumi."
+---
+
+Os serviços da Kumi não se chamam a cada requisição para decidir se atendem. Quatro mecanismos os ligam, e cada um tem um só dono.
+
+| Mecanismo | Dono | Quem consome | Como chega |
+|---|---|---|---|
+| Token de acesso | Kagi | todo serviço com API | JWT ES256 verificado com o JWKS do Kagi |
+| Registro de tenants | Kanri | Kura, Nagare, Kiroku | tópico compactado `kanri.tenant.v1`, em memória em cada processo |
+| Eventos de domínio | cada produto | Nagare, Kiroku | outbox na transação, relay para o Redpanda |
+| Registros de acesso | `kumi-auth`, em cada serviço | Kiroku | log OTLP para o Collector, que escreve em `kumi.access.v1` |
+
+## Uma requisição de ponta a ponta
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Cliente
+    participant K as Kagi
+    participant B as Borda
+    participant P as Produto, por exemplo Kura
+    participant DB as Postgres do produto
+    participant R as Redpanda
+    participant N as Nagare
+    participant A as Kiroku
+
+    C->>K: pede token, client credentials
+    K-->>C: access token com tid, escopos e aud
+    C->>B: POST /kura/v1/transactions com o token
+    B->>P: encaminha pela rota /kura
+    P->>P: kumi-auth verifica assinatura, aud e escopo da operação
+    P->>P: kumi-tenancy confere o tenant no registro em memória
+    P->>DB: grava a transação e o evento na outbox, com RLS pelo tenant
+    P-->>C: 201
+    P->>R: relay publica o evento
+    R->>N: Nagare ingere e entrega o webhook assinado
+    R->>A: Kiroku grava o fato na trilha
+```
+
+1. **O token diz quem e o quê.** O Kagi emite o token com o tenant (`tid`), a pessoa ou o app (`sub`) e os escopos. Cada serviço verifica o token sozinho, com o JWKS do Kagi em cache, e confere o escopo que o contrato pede para a operação ([Tokens](/arquitetura/kagi/conceitos/tokens), [Autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis)).
+2. **O registro diz se o tenant pode ser atendido.** O Kanri publica o estado de cada tenant (ativo, suspenso, encerrado) e os produtos contratados. Cada produto mantém o registro em memória e recusa o tenant suspenso ou sem o produto, sem chamar o Kanri ([Isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant)).
+3. **O banco isola o tenant.** A transação do produto fixa o tenant na sessão do Postgres, e as políticas de RLS só deixam ver as linhas dele.
+4. **O evento sai depois do commit.** A outbox garante que um evento só é publicado se a mudança foi gravada. O Nagare o entrega ao cliente como webhook, e o Kiroku o grava na trilha ([Eventos e webhooks](/arquitetura/nagare/fluxos/eventos-e-webhooks), [Auditoria](/arquitetura/kiroku/fluxos/auditoria)).
+
+## Pessoas e o console
+
+Uma pessoa entra pelo console. O Mado pede ao Kagi o login pela API de sign-in, por senha e segundo fator ou pelo SSO do tenant, e guarda os tokens no servidor, numa sessão com cookie. O navegador nunca vê o token. As chamadas do console aos produtos passam pelo BFF do Mado, que anexa o token da pessoa ([Login no console](/arquitetura/mado/fluxos/login-no-console)).
+
+```mermaid
+flowchart LR
+    nav["Navegador"] -->|"cookie de sessão"| mado["Mado BFF"]
+    mado -->|"sign-in e refresh"| kagi["Kagi"]
+    mado -->|"token da pessoa"| prod["Kanri, Kura, Nagare, Kiroku"]
+```
+
+## Um tenant novo
+
+O operador da Kumi cria o tenant no Kanri. O Kanri grava o tenant e o contrato, publica o registro e empurra ao Kagi o estado desejado, e o Kagi cria a organização do tenant. Nenhum produto cria schema ou banco por tenant: o tenant passa a ser atendido quando aparece no registro ([Onboarding de tenant](/arquitetura/kanri/fluxos/onboarding-de-tenant)).
+
+## Licença
+
+Em toda instalação, o Kura e o Nagare leem uma licença assinada pela Kumi, num Secret do ambiente, e conferem a assinatura sem rede, com as chaves públicas que o binário embute. A licença diz para qual instalação, quais produtos e até quando. No BYOC, sem o Kanri, o registro de tenants chega num `tenants.json` emitido junto com a licença ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).

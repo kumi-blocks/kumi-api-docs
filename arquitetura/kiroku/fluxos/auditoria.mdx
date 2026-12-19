@@ -1,0 +1,159 @@
+---
+title: "Uma ação auditada, ponta a ponta"
+description: "O caminho de uma requisição marcada com x-kumi-audit: do produto ao registro de acesso, à entrada encadeada, ao checkpoint e à leitura pelo cliente."
+---
+
+Esta página segue uma ação do começo ao fim. O exemplo é a leitura de um titular no Kura, `GET /kura/v1/holders/{holder_id}` (`getHolder`), uma rota marcada `x-kumi-audit: sensitive`. No fim, a mesma ação aparece na trilha do tenant, e o cliente a lê e a verifica pela API do Kiroku.
+
+Os produtos não chamam o Kiroku. Eles escrevem um registro e seguem. O Kiroku lê esse registro depois, de forma assíncrona. Uma falha do Kiroku não derruba a requisição do cliente.
+
+## Visão do fluxo
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant App as App ou pessoa
+  participant Kura as Kura com kumi-auth
+  participant Col as OTel Collector
+  participant RP as Redpanda
+  participant Acc as Kiroku worker access
+  participant PG as Postgres do Kiroku
+  participant Chk as Kiroku worker checkpoint
+  participant Keys as kumi-keys
+  participant API as Kiroku API
+  participant Aud as Auditor do cliente
+
+  App->>Kura: GET /kura/v1/holders/id com token
+  Kura->>Kura: verifica token, escopo, tenant e rate limit
+  Kura-->>App: 200 com o titular
+  Kura->>Kura: política do tenant manda registrar
+  Kura->>Col: registro de log kumi.audit=access
+  Col->>RP: kumi.access.v1 em OTLP JSON
+  RP->>Acc: registro de acesso
+  Acc->>PG: tx: inbox, trava a cabeça, insere a entrada, atualiza a cabeça
+  Chk->>PG: lê a última entrada antes de 00:00 UTC
+  Chk->>Keys: assina o topo da cadeia, ES256
+  Chk->>PG: grava o checkpoint e o evento no outbox
+  Aud->>API: GET /kiroku/v1/entries com kiroku:audit:read
+  API->>PG: lê as entradas do tenant do token
+  API-->>Aud: entrada com ator, alvo e integrity
+  Aud->>API: POST /kiroku/v1/verify
+  API-->>Aud: ok ou o primeiro seq quebrado, com o checkpoint
+```
+
+## 1. O produto trata a requisição
+
+O `kumi-auth` é o middleware de cada produto. Ele roda, nesta ordem, a validação do token, a autorização do escopo da rota, a resolução do tenant e o rate limit. Depois que a resposta sai, ele entrega a requisição ao gravador de acessos com o status final.
+
+A marca `x-kumi-audit: sensitive` mora no contrato OpenAPI da operação. O `kumi-auth` a lê quando monta a política de rotas, junto com o `operationId`. Só o valor `sensitive` existe.
+
+A decisão de gravar é local e usa só memória (`accessaudit.ShouldRecord`):
+
+| Requisição | Vai para a trilha? |
+|---|---|
+| 403 ou 429, depois de o token ser verificado | sempre |
+| outro 4xx ou 5xx | não |
+| escrita com sucesso | não: o fato de domínio dela já chega à cadeia `change` |
+| leitura com sucesso, rota `sensitive` | se a política do tenant for `sensitive` ou `all` |
+| leitura com sucesso, rota comum | só se a política for `all` |
+| token rejeitado | não: sem token verificado não há tenant |
+
+A política de leitura do tenant (`access_reads`: `sensitive`, `all` ou `none`) é configurada no Kiroku por `PUT /kiroku/v1/settings`. O Kiroku a publica em `kiroku.settings.v1`, um tópico compactado, e cada produto mantém uma cópia em memória. Um tenant sem configuração usa `AUDIT_DEFAULT_READS`, que por padrão é `sensitive`. Esse laço só existe no produto com `AUDIT_ACCESS_READS=kiroku`. O padrão da variável é `off`, que fixa a política `none` para todos os tenants: sem configuração, o produto não registra leitura de ninguém. `sensitive` e `all` também podem ser fixados, para um BYOC sem Kiroku configurável.
+
+Negações são a exceção: elas saem do produto qualquer que seja a política, inclusive `none`.
+
+## 2. O registro de acesso
+
+O gravador escreve **um** registro `slog` com `kumi.audit=access` e estes atributos: `kumi.access.id` (UUIDv7, a chave de deduplicação), `kumi.product`, `tid`, `sub`, `client_id`, `jti`, `route` (o `operationId`), `http.method`, `url.path`, `http.status`, `error.code`, `client.ip` e `kumi.access.sensitive`. O trace da requisição acompanha o registro pela ponte OpenTelemetry do `slog`.
+
+O `client.ip` é o último valor de `X-Forwarded-For`, o que a borda acrescenta; sem o header, o endereço do par.
+
+O produto exporta o log por OTLP. O OTel Collector aplica um filtro que mantém só os registros `kumi.audit=access` e os escreve em `kumi.access.v1`, com encoding `otlp_json`, `acks` completos e fila de envio. O pipeline de referência está em `deploy/otel-collector/access-pipeline.yaml` no repositório do Kiroku.
+
+## 3. A entrada encadeada
+
+O worker `access` lê `kumi.access.v1` no grupo `kiroku-access` (com `KAFKA_GROUP_SUFFIX` no fim, se houver). Para cada registro:
+
+1. Tira o tenant do atributo `tid` e o `kumi.access.id`. Sem um dos dois, o registro é descartado com aviso.
+2. Abre uma transação com o tenant e registra o `kumi.access.id` no `inbox`. Se já estava lá, não faz nada.
+3. Monta o rascunho da entrada. A ação é `<produto>.<operationId>` (aqui `kura.getHolder`), o alvo é do tipo `route` com o caminho da requisição, e o resultado é `success` abaixo de 400 e `failure` de 400 em diante. `details` leva `method`, `path`, `status`, `route` e, quando existem, `token_id`, `client_id` e `sensitive`.
+4. Calcula o `data_hash`: o SHA-256 do JSON canônico dos atributos do registro.
+5. Trava a cabeça da cadeia `access` do tenant, soma 1 ao `seq`, liga ao hash anterior, calcula o `record_hash`, insere a entrada e atualiza a cabeça. Tudo na mesma transação.
+6. Se o tenant pôs `access` em `stream_kinds`, escreve também `kiroku.entry.recorded.v1` no outbox, na mesma transação.
+
+O offset do Kafka só é confirmado depois do efeito. Se a gravação falha, o registro é tentado de novo, com espera crescente, até gravar.
+
+### Quem é o ator
+
+O ator da entrada vem do token que o produto verificou, não de um campo da requisição:
+
+| Token | Ator gravado |
+|---|---|
+| `sub` vazio, ou igual a `client_id` | tipo `app`, com o `client_id` como id |
+| `sub` diferente de `client_id` | tipo `user`, com o `sub` como id |
+
+Desde o [ADR 25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md), o Kagi emite `sub = client_id` no token de app, então um app aparece como `app`. Antes disso, todo app aparecia como pessoa. O [ADR 27](https://github.com/kumi-blocks/architecture/blob/develop/adr/27-quem-e-a-pessoa-no-token-e-na-trilha.md) define o nome mostrado ao lado do id (o `label`): ele nunca é o e-mail, não entra no hash e pode ser apagado. A entrada de acesso não carrega nome; o `label` aparece se o mesmo ator já teve um nome gravado por um fato de auditoria.
+
+## 4. O que muda com uma escrita
+
+O exemplo acima é uma leitura. Uma escrita, como `PATCH /kura/v1/holders/{holder_id}`, não gera registro de acesso. O que a registra é o fato de domínio.
+
+```mermaid
+flowchart LR
+  A["Comando no produto"] --> B["Mudança e fato no outbox, mesma transação"]
+  B --> C["Relay publica no Redpanda"]
+  C --> D["Kiroku worker ingest"]
+  D --> E["Diff contra o último estado do alvo"]
+  E --> F["Entrada na cadeia change"]
+```
+
+O ator vem dos headers `ce_actorid` e `ce_actortype` do evento, que o produto monta a partir do token (`BuildEventActor` da `kumi-auth`: `app` quando `sub` é vazio ou igual a `client_id`, senão `user`; sem token, `system` com o nome do job). O fato de auditoria `<produto>.audit.recorded.v1` do Kagi, do Kanri e do Nagare entra do mesmo modo, com a ação, o alvo e o resultado que o produto informou, inclusive as ações que falharam.
+
+## 5. O checkpoint do dia
+
+O worker `checkpoint` roda por tenant a cada `KIROKU_CHECKPOINT_INTERVAL` (padrão 10 minutos). Para cada cadeia, ele procura a última entrada gravada antes de 00:00 UTC de hoje. Se a cadeia andou desde o checkpoint anterior, assina `tenant_id`, `chain`, `seq`, `record_hash` e `at` com a chave mais nova do anel `kiroku-checkpoint`, em ES256. O checkpoint e o evento `kiroku.checkpoint.signed.v1` vão ao banco e ao outbox na mesma transação. Há no máximo um checkpoint por tenant, cadeia e dia.
+
+Sem porta de chaves (`KEYS_PROVIDER`), o laço não sobe e o processo avisa. A cadeia e o `/verify` continuam funcionando.
+
+## 6. O cliente lê a trilha
+
+O cliente chama a API com um token que leva `tid` do tenant, a audiência `kiroku` e o escopo da rota.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://api.kumi.dev/kiroku/v1/entries?source=kura&kind=access&result=success&limit=50"
+```
+
+A resposta traz `data` (as entradas) e `page` (`has_more` e `next_cursor`). O cursor só vale com os mesmos filtros. Cada entrada tem:
+
+| Campo | Conteúdo |
+|---|---|
+| `id`, `event_id` | id da entrada e id do fato ou do registro de origem |
+| `chain`, `kind`, `source` | cadeia, tipo e produto de origem |
+| `action` | `kura.getHolder` num acesso, `kura.holder.updated` num fato de domínio, `<produto>.<ação>` num fato de auditoria |
+| `target` | tipo e id do alvo |
+| `actor` | `id`, `type` e, se houver, `label` |
+| `result`, `error_code`, `client_ip`, `trace_id` | resultado e contexto |
+| `occurred_at`, `recorded_at` | quando aconteceu e quando foi gravada |
+| `details` | o diff (`details.changes`), o status e o método, o operador da Kumi |
+| `integrity` | `seq`, `prev_hash`, `record_hash`, `data_hash` |
+
+Para tirar uma cópia, `POST /kiroku/v1/exports` com o formato e os mesmos filtros. A resposta é `202` com o estado `pending`. O cliente consulta `GET /kiroku/v1/exports/{export_id}` até `ready` e baixa em `.../content`. O arquivo expira em 7 dias.
+
+A leitura da trilha também é auditada. As rotas de entradas são `sensitive`, então cada consulta do auditor vira, pelo mesmo caminho acima, uma entrada `kiroku.listEntries` na cadeia `access` do tenant, desde que o Kiroku rode com `AUDIT_ACCESS_READS` diferente de `off` e a política do tenant seja `sensitive` ou `all`.
+
+## 7. O cliente verifica
+
+`POST /kiroku/v1/verify` recalcula todos os hashes de um intervalo e confere cada elo. `GET /kiroku/v1/checkpoints` e `GET /kiroku/v1/checkpoints/keys` entregam as assinaturas e as chaves públicas. A página [Integridade da trilha](/arquitetura/kiroku/conceitos/integridade-da-trilha) mostra o que cada resposta significa e como conferir sem confiar no Kiroku.
+
+## Onde está no código
+
+| Etapa | Onde |
+|---|---|
+| Marca, decisão e registro de acesso | `libs/kumi-auth/go/accessaudit` e `libs/kumi-auth/go/auth` (repositório `libs`) |
+| Pipeline do Collector | `deploy/otel-collector/access-pipeline.yaml` |
+| Consumidor e decodificação OTLP | `internal/audit/eventsapi` |
+| Rascunho da entrada de acesso | `internal/audit/domain/access.go` |
+| Gravação encadeada | `internal/audit/command/record_entry.go` |
+| Checkpoint | `internal/audit/command/sign_checkpoints.go` |
+| Rotas | `internal/audit/httpapi` |

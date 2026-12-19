@@ -1,0 +1,201 @@
+---
+title: "Nagare: visão geral"
+description: "O hub de streaming da Kumi: como o Nagare leva os eventos dos produtos ao cliente por webhook assinado ou por leitura com cursor."
+---
+
+O Nagare leva ao cliente os eventos dos produtos que o tenant contratou. Ele consome os tópicos do Kura e do Kiroku, cria uma entrega por assinatura do tenant e chama o endpoint do cliente com assinatura [Standard Webhooks](https://www.standardwebhooks.com/), com novas tentativas, circuito por assinatura e reenvio manual. O cliente também lê os mesmos eventos por cursor em `GET /nagare/v1/events`.
+
+É um repositório, um módulo Go e um binário (`platform-nagare`), em [`nagare`](https://github.com/kumi-blocks/nagare). Os subcomandos do binário são `migrate up|status`, `openapi` e `healthcheck`.
+
+<Note>
+O Nagare entrega eventos que os produtos publicam. Ele não cria eventos de negócio, não autentica pessoas (isso é do Kagi) e não guarda a trilha de auditoria (isso é do Kiroku). Os únicos eventos que ele mesmo origina são `nagare.subscription.disabled.v1` e os fatos de auditoria `nagare.audit.recorded.v1`.
+</Note>
+
+## Papel na Kumi
+
+| O Nagare faz | O Nagare não faz |
+|---|---|
+| Consome os tópicos de eventos públicos do Kura e do Kiroku | Publicar eventos de negócio |
+| Guarda cada evento por 30 dias e dá a ele um número de ordem por tenant (`seq`) | Criar tópicos Kafka: quem cria é o provisionamento do ambiente |
+| Cria uma entrega por assinatura que recebe o tipo do evento | Decidir quais produtos o tenant contratou: o registro do Kanri diz |
+| Assina e envia o webhook, com novas tentativas e desligamento automático | Entregar em outro destino que não seja uma URL HTTPS do cliente |
+| Deixa o cliente recuperar o que perdeu: leitura por cursor, `recover`, `replays`, `redeliver` | Garantir ordem entre eventos: a garantia é pelo menos uma vez, e o recurso em `data` traz a `version` |
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    subgraph prod["Produtos"]
+        kura["Kura"]
+        kiroku["Kiroku"]
+    end
+
+    kafka[("Kafka: kura.hold.v1, kura.transaction.v1, kiroku.entry.v1, kiroku.checkpoint.v1")]
+
+    subgraph nagare["Nagare"]
+        api["API: assinaturas, entregas, eventos"]
+        ingest["Worker ingest"]
+        dispatch["Worker dispatch"]
+        cleanup["Worker cleanup e rewrap"]
+        relay["Worker relay"]
+    end
+
+    pg[("Postgres: schema base_nagare")]
+    keys["kumi-keys: Vault, local ou AWS"]
+    kanri["Registro de tenants do Kanri"]
+    kagi["Kagi: chaves públicas do token"]
+    client["Endpoint do cliente"]
+    auditTopic[("nagare.audit.v1")]
+    kirokuRead["Kiroku"]
+
+    kura --> kafka
+    kiroku --> kafka
+    kafka --> ingest
+    ingest --> pg
+    api --> pg
+    dispatch --> pg
+    cleanup --> pg
+    relay --> pg
+    dispatch --> keys
+    api --> keys
+    dispatch -->|"POST assinado"| client
+    client -->|"GET /nagare/v1/events"| api
+    relay --> auditTopic
+    auditTopic --> kirokuRead
+    kanri -.-> api
+    kanri -.-> ingest
+    kanri -.-> dispatch
+    kagi -.-> api
+```
+
+As linhas pontilhadas são leituras em memória: o registro de tenants e as chaves do Kagi são carregados no processo, sem chamada por requisição.
+
+## Binários e workers
+
+O mesmo binário roda em dois deployments, escolhidos por `RUN_MODE`:
+
+| Deployment | `RUN_MODE` | O que roda |
+|---|---|---|
+| `platform-nagare-api` | `api` | `/nagare/v1/event-types`, `/subscriptions`, as entregas e `/events` |
+| `platform-nagare-delivery-worker` | `worker`, com `NAGARE_WORKERS=ingest,dispatch,cleanup,relay` | os quatro workers abaixo |
+
+`RUN_MODE=all` roda API e workers no mesmo processo (desenvolvimento e BYOC pequeno).
+
+| Worker | O que faz | Como roda |
+|---|---|---|
+| `ingest` | Consome os tópicos do catálogo no grupo `platform-nagare-ingest`, grava o evento e cria as entregas | Um consumidor Kafka por processo. O tenant vem do `ce_tenantid` do evento |
+| `dispatch` | Pega as entregas vencidas, assina e envia ao endpoint | Um laço por tenant, a cada 1 s (`NAGARE_DISPATCH_INTERVAL`) |
+| `cleanup` | Marca como `dead` as entregas pendentes vencidas e apaga o que passou da retenção. Também roda o `webhook-rewrap`, que recifra segredos antigos | Um laço por tenant, a cada 10 min (`NAGARE_CLEANUP_INTERVAL`) |
+| `relay` | Publica o outbox do próprio Nagare (os fatos `nagare.audit.recorded.v1`) em `nagare.audit.v1` | Um laço por tenant, a cada 1 s |
+
+Os laços por tenant ficam sob um supervisor que relê o registro de tenants a cada 5 s (`NAGARE_TENANT_SCAN_INTERVAL`). Um tenant novo ganha os laços sem reiniciar o processo, e um tenant que sai do registro perde os laços. O supervisor roda para o tenant em qualquer estado, inclusive suspenso: as entregas em andamento terminam (ADR 21).
+
+## Pacotes
+
+| Caminho | O que tem |
+|---|---|
+| `cmd/platform-nagare` | `main`: o servidor e os subcomandos `migrate`, `openapi`, `healthcheck` |
+| `internal/webhooks/domain` | Regras puras: assinatura, política de retentativa e de desligamento, filtros de tipo, catálogo (`catalog.yaml`), segredo, cursor do stream |
+| `internal/webhooks/command` | Casos de uso que mudam estado: criar assinatura, ingerir evento, despachar, `retry`, `replays`, `recover`, `redeliver`, desligar, limpar, recifrar segredos |
+| `internal/webhooks/query` | Leituras: tipos de evento, assinaturas, entregas, stream de eventos |
+| `internal/webhooks/httpapi` | Contrato HTTP em huma, escopos (`scopes.go`) e erros |
+| `internal/webhooks/eventsapi` | O `Ingester`, que liga o consumidor Kafka ao caso de uso de ingestão |
+| `internal/webhooks/adapters/postgres` | Armazenamento: assinaturas, eventos, entregas, outbox de auditoria |
+| `internal/webhooks/adapters/egress` | Política de destino e o cliente HTTP que envia o webhook |
+| `internal/webhooks/adapters/keyport` | Cifra dos segredos sobre a porta de chaves do `kumi-keys` |
+| `internal/webhooks/adapters/tenants` | Produtos contratados lidos do registro de tenants |
+| `internal/platform/bootstrap` | Montagem do processo, supervisor de tenants, licença, rate limit |
+| `migrations/nagare` | Migrações goose, embutidas no binário |
+
+## Eventos que o Nagare entrega
+
+O catálogo é o arquivo `internal/webhooks/domain/catalog.yaml`. Um tipo que não está nele nunca é consumido nem entregue.
+
+| Tipo | Tópico |
+|---|---|
+| `kura.transaction.created.v1`, `kura.transaction.reversed.v1` | `kura.transaction.v1` |
+| `kura.hold.created.v1`, `kura.hold.committed.v1`, `kura.hold.canceled.v1`, `kura.hold.expired.v1` | `kura.hold.v1` |
+| `kiroku.entry.recorded.v1` | `kiroku.entry.v1` |
+| `kiroku.checkpoint.signed.v1` | `kiroku.checkpoint.v1` |
+| `nagare.subscription.disabled.v1` | nenhum: o Nagare o emite, com `origin: nagare` |
+
+Os tópicos que o consumidor assina saem desse catálogo. O ADR 08 manda o Nagare ler só tipos públicos, e o catálogo embutido é a lista desses tipos. A lista exata que o tenant pode assinar é a de `GET /nagare/v1/event-types`, filtrada pelos produtos que ele contratou.
+
+## Backbone de streaming
+
+O Nagare usa a lib [`kumi-events`](/arquitetura/libs/visao-geral) nas duas pontas:
+
+- **Entrada:** `consumer.New` com o grupo `platform-nagare-ingest` (mais `KAFKA_GROUP_SUFFIX`, para o desenvolvedor não entrar nos grupos do ambiente). O consumidor lê os tópicos do catálogo e `platform-nagare-ingest.retry`, faz o commit do offset depois do efeito e manda para `platform-nagare-ingest.dlq` o que falha de forma permanente. O Nagare não usa a tabela `inbox`: a ingestão já é idempotente pelo id do evento e pelo par assinatura e evento.
+- **Saída:** o `relay` publica o outbox do Nagare com o produtor idempotente da lib (`acks=all`). O tópico `nagare.audit.v1` não é criado pelo Nagare: sem ele, a mensagem fica no outbox até o tópico existir.
+
+Veja o caminho completo em [eventos e webhooks](/arquitetura/nagare/fluxos/eventos-e-webhooks).
+
+## Banco de dados
+
+Um schema `<DATABASE_SCHEMA>_nagare` (padrão `nagare_nagare`), uma vez para todos os tenants (ADR 21). Quem separa os tenants é o RLS: toda tabela com `tenant_id` tem `FORCE ROW LEVEL SECURITY` e a política `tenant_id = NULLIF(current_setting('kumi.tenant_id', true), '')::uuid`. Uma transação sem tenant não vê nem grava nada.
+
+```mermaid
+erDiagram
+    subscriptions ||--o{ subscription_secrets : "tem"
+    subscriptions ||--o{ deliveries : "recebe"
+    events ||--o{ deliveries : "gera"
+    deliveries ||--o{ delivery_attempts : "registra"
+    event_counters ||--o{ events : "numera"
+```
+
+| Tabela | Guarda |
+|---|---|
+| `subscriptions` | URL, filtros de tipo, status (`active`, `paused`, `disabled`), contagem de falhas, circuito (`blocked_until`), motivo do desligamento |
+| `subscription_secrets` | Segredos cifrados por versão, com `expires_at` durante a sobreposição de uma rotação |
+| `events` | Um evento por id e tenant, com `seq` e `received_at` |
+| `event_counters` | O último `seq` de cada tenant |
+| `deliveries` | Uma entrega por par assinatura e evento: estado, tentativas, próxima tentativa, lease, validade |
+| `delivery_attempts` | O histórico de cada tentativa (status HTTP, duração, erro) |
+| `outbox` | Os fatos de auditoria do próprio Nagare, antes do relay publicar |
+
+A API e os workers usam roles diferentes. Os workers `dispatch`, `cleanup` e `relay` passam por todos os tenants e exigem `NAGARE_JOBS_DATABASE_URL`, com um role próprio e diferente do `DATABASE_URL`. Os dois são recusados pelo `migrate` se tiverem `BYPASSRLS`, forem superusuário ou herdarem do dono das tabelas: cada transação abre no tenant da vez (ADR 07).
+
+## Dependências
+
+| Serviço | Para quê | Como |
+|---|---|---|
+| Kanri | Dizer quais tenants existem, em que estado, e quais produtos cada um contratou | Registro de tenants da `kumi-tenancy`, em memória: `TENANCY_FEED=kafka` (tópico `kanri.tenant.v1`) ou `file` |
+| Kagi | Emitir o token da API | A `kumi-auth` verifica o token com as chaves públicas do Kagi e acompanha a rotação |
+| Kura, Kiroku | Publicar os eventos que o Nagare entrega | Tópicos Kafka do catálogo |
+| Kiroku | Guardar a trilha de auditoria do Nagare | Lê `nagare.audit.v1`. As leituras de `GET /nagare/v1/events` são marcadas como acesso sensível (`x-kumi-audit: sensitive`) para a trilha |
+| `kumi-keys` | Cifrar o segredo de assinatura de cada assinatura | Porta de chaves sobre Vault, arquivo local ou AWS (`KEYS_PROVIDER`) |
+| `kumi-license` | Licença do produto `nagare` | O processo não sobe sem licença válida. Vencida, só a criação de assinatura é recusada (`403 KUMI-0017`) |
+| Valkey | Rate limit exato no SaaS | `RATELIMIT_BACKEND=valkey`; o padrão é `memory` |
+
+Cada rota segue a ordem do ADR 02: token, escopo, tenant e rate limit (`429 KUMI-0012`, chave `tid:nagare`). O tenant vem só do `tid` do token.
+
+## Escopos
+
+| Escopo | Permite |
+|---|---|
+| `nagare:subscriptions:read` | Listar tipos de evento, ler assinaturas |
+| `nagare:subscriptions:write` | Criar, alterar, pausar e apagar assinaturas, rotacionar o segredo |
+| `nagare:deliveries:read` | Ler as entregas de uma assinatura e as tentativas |
+| `nagare:deliveries:write` | `retry`, `replays`, `recover` e `redeliver` |
+| `nagare:events:read` | Ler o stream de eventos e um evento por id |
+
+Nenhum escopo do Nagare tem marca (nenhum movimenta dinheiro nem pede step-up). O contrato é gerado do código (ADR 10, ADR 12) e o snapshot fica em `api/openapi/nagare.v1.yaml`.
+
+## Onde estão as decisões
+
+<CardGroup cols={2}>
+  <Card title="ADR 08: eventos e streaming" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/08-eventos-e-streaming.md">
+    Envelope CloudEvents, outbox, tópicos e a entrega ao cliente.
+  </Card>
+  <Card title="ADR 12: Nagare, API gerada" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/12-nagare-piloto-api-gerada-rate-limit-licenca.md">
+    Contrato em código, rate limit e licença.
+  </Card>
+  <Card title="ADR 15: kumi-events" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/15-kumi-events-implementacao-do-08.md">
+    Como a lib implementa o ADR 08.
+  </Card>
+  <Card title="ADR 18: cursor e reentrega" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/18-nagare-leitura-por-cursor-recuperacao-e-reentrega.md">
+    Leitura por cursor, recuperação, reentrega e desligamento automático.
+  </Card>
+</CardGroup>
+
+Continue em [eventos e webhooks](/arquitetura/nagare/fluxos/eventos-e-webhooks) e em [entrega e reentrega](/arquitetura/nagare/conceitos/entrega-e-reentrega).

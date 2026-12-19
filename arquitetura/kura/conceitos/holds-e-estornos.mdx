@@ -1,0 +1,133 @@
+---
+title: "Holds e estornos"
+description: "Como o Kura reserva saldo com holds, captura, cancela ou deixa expirar, e como estorna um lançamento sem alterá-lo."
+---
+
+Dois mecanismos mexem com um valor já combinado sem editar o histórico: o **hold** reserva saldo para capturar depois, e o **estorno** devolve um lançamento já feito. Os dois seguem a regra do ledger: nada é apagado ou reescrito, só se grava um fato novo.
+
+Os dois exigem `Idempotency-Key` e escopos de dinheiro (DPoP, e MFA para pessoa): `kura:holds:write` para o hold e `kura:transactions:reverse` para o estorno. O estorno tem escopo próprio, separado do `kura:transactions:write` (ADR 32).
+
+## Holds
+
+Um hold move um valor de `available` para `on_hold` sem mexer no `posted`. O `available` é `posted` menos `on_hold`, então o valor reservado não pode ser gasto por outro lançamento.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: POST holds
+  pending --> committed: commit
+  pending --> canceled: cancel, motivo requested
+  pending --> canceled: vencido, motivo expired
+  committed --> [*]
+  canceled --> [*]
+```
+
+| Operação | O que faz no saldo | Evento |
+|---|---|---|
+| `POST /kura/v1/holds` | `on_hold` sobe pelo valor. Recusa com `KURA-0001` se o disponível não cobre | `kura.hold.created.v1` |
+| `POST /kura/v1/holds/{hold_id}/commit` | Lança as pernas e libera o hold inteiro: o que não foi capturado volta a `available` | `kura.transaction.created.v1` (tipo `hold_commit`) e `kura.hold.committed.v1` |
+| `POST /kura/v1/holds/{hold_id}/cancel` | `on_hold` desce pelo valor, sem lançamento | `kura.hold.canceled.v1` |
+| Vencimento | Igual ao cancelamento, com `cancel_reason: expired` | `kura.hold.expired.v1` |
+
+O hold nasce `pending` e é liquidado uma vez só: `committed` ou `canceled`. Um hold liquidado responde `KURA-0003` a qualquer commit ou cancel novo. Um hold cancelado tem `cancel_reason`: `requested` (pelo `cancel`) ou `expired` (no prazo).
+
+### Reservar
+
+O corpo traz `ledger_id`, `account_id`, `asset`, `amount`, e, opcionalmente, `balance_key`, `external_id`, `description`, `metadata` e `expires_at` (que precisa estar no futuro). Sem `expires_at`, o hold não expira. Reservar grava uma transação interna do tipo `hold` com uma `operation` sem `entry`, que registra `on_hold` antes e depois e sobe a versão do saldo. Essa transação interna não vira evento `kura.transaction.*`: quem anuncia a nova versão do saldo é o evento do hold. O `external_id` é único por tenant entre os holds (`KUMI-0006` se repetir).
+
+### Capturar
+
+O commit lança as pernas pelo mesmo núcleo de um lançamento comum (`type = hold_commit`), com as mesmas conferências de contas abertas, ordem de trava e piso. A regra do hold é:
+
+- toda perna na direção que **diminui** o saldo reservado (a oposta ao lado normal da conta) tem de estar na conta, no ativo e na chave do hold. Em outro ativo, é `KURA-0005`. Em outra conta ou chave, é `KUMI-0001`;
+- a soma dessas pernas não pode passar do valor reservado (`KURA-0012`);
+- o hold inteiro é liberado, mesmo num commit parcial. O saldo fica `committed`, com `committed_amount` igual ao que foi capturado.
+
+Um exemplo. Uma conta de lado normal `credit` tem `posted = 50000` e reserva 10000:
+
+| Momento | `posted` | `on_hold` | `available` |
+|---|---|---|---|
+| Antes do hold | 50000 | 0 | 50000 |
+| Hold `pending` | 50000 | 10000 | 40000 |
+| Commit de 7000 (débito de 7000 nessa conta) | 43000 | 0 | 43000 |
+
+Os 3000 não capturados voltam ao disponível. Na `operation` da primeira perna que toca o saldo reservado, o Kura registra a liberação do `on_hold` junto do efeito da perna.
+
+**Commit por rota.** Em vez de `legs`, o corpo pode trazer `route_code`, `amount`, `accounts` e `route_version`. As pernas da rota que levam o `amount` na direção que diminui o saldo reservado, no ativo e na chave do hold, podem consumir o hold: o `account_param` delas que faltar em `accounts` recebe a conta do hold. Se nenhuma delas acaba na conta do hold, ou a rota é de outro ativo, a resposta é `KURA-0022`. As tarifas da rota entram depois dessa conferência e saem do saldo **disponível**, não do reservado, e não contam para o limite de `KURA-0012`.
+
+### Vencer
+
+Um hold com `expires_at` é cancelado pelo sistema quando passa do prazo. Há dois caminhos:
+
+1. **Na chamada.** Um commit ou cancel feito em `expires_at` ou depois cancela o hold na hora, com `cancel_reason: expired`, publica `kura.hold.expired.v1` e responde `KURA-0003`. Essa mudança é gravada mesmo com a resposta de erro, e um replay com a mesma `Idempotency-Key` devolve o mesmo erro.
+2. **No worker.** O worker `holds` (`KURA_WORKERS=holds`) roda um loop por tenant do registro, a cada `KURA_HOLD_EXPIRY_INTERVAL` (padrão 5s). Cada volta pega um hold `pending` vencido por vez, com `FOR UPDATE SKIP LOCKED`, e o cancela numa transação própria, até não sobrar nenhum ou chegar a `KURA_HOLD_EXPIRY_BATCH` (padrão 500). O ator dos eventos é `kura-hold-expiry`.
+
+Um commit ou cancel em andamento trava o hold antes. O worker pula esse hold, quem chegou primeiro liquida, e o saldo volta uma vez só. Tudo está no banco: se o processo morre no meio, a transação desfaz e a próxima volta pega o hold. Até o projetor alcançar, as leituras ainda podem mostrar o hold como `pending`.
+
+### Como o Kura trava
+
+A ordem de trava é fixa, para não haver deadlock: o hold (`FOR UPDATE`), as contas (`FOR SHARE`, por id) e os saldos (`FOR UPDATE`, ordenados). Um lançamento comum não trava hold, então não forma ciclo com ele.
+
+## Estornos
+
+Estornar grava uma **transação nova**, `type = reversal`, com `reversal_of` apontando para a original. A original nunca muda no banco, só os saldos mudam, como em qualquer lançamento.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Lancada: lançamento posting ou hold_commit
+  Lancada --> Parcial: estorno parcial
+  Lancada --> Total: estorno do que resta
+  Parcial --> Parcial: outro estorno parcial
+  Parcial --> Total: estorno do que resta
+  Total --> [*]
+```
+
+`POST /kura/v1/transactions/{transaction_id}/reversal`:
+
+- **Sem `legs`**, estorna tudo o que ainda resta da original, tarifas inclusive: cada perna é espelhada com a direção oposta.
+- **Com `legs`**, estorna só esses valores (estorno parcial). Cada perna aponta uma perna da original por `account_id`, `asset`, `balance_key` e a direção **original**. Uma perna que não existe na original é `KUMI-0001`. As pernas ainda têm de somar zero por ativo (`KURA-0004`).
+- O que já foi estornado de cada (conta, ativo, chave, direção) nunca passa do valor da original (`KURA-0018`). Com tudo estornado, um novo estorno é `KURA-0006`.
+- Só `posting` e `hold_commit` se estornam. Estornar um estorno, um `noted`, um `hold` ou um `hold_cancel` é `KURA-0007`.
+- O estorno passa pelo mesmo núcleo do lançamento: as contas precisam estar abertas e o lado que devolve precisa ter saldo (`KURA-0001`), com o mesmo piso de cheque especial.
+- O estorno herda o `group_id` da original. `external_id`, `description` e `metadata` são opcionais no corpo.
+
+### Concorrência
+
+Antes de ler a original, o Kura pega um advisory lock de transação por (tenant, transação original) (`pg_advisory_xact_lock`). Estornos da mesma transação ficam em fila, e o que resta é recalculado dentro do lock, a partir das `entries` dos estornos já gravados. Dois estornos parciais simultâneos nunca somam mais que a original.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Cliente
+  participant A as ledger-api
+  participant DB as Postgres de escrita
+
+  C->>A: POST reversal com Idempotency-Key
+  A->>DB: advisory lock da original
+  A->>DB: lê a original e os estornos anteriores
+  A->>A: confere o tipo e calcula o que resta
+  A->>A: espelha as pernas
+  A->>DB: lança como um posting, com type reversal
+  A->>DB: outbox com created do estorno e reversed da original
+  A-->>C: 201 com a transação do estorno
+```
+
+### O que o estorno publica
+
+| Evento | Quando | O que leva |
+|---|---|---|
+| `kura.transaction.created.v1` | A cada estorno | A transação nova, `type = reversal`, com `reversal_of` |
+| `kura.transaction.reversed.v1` | A cada estorno | A original, com `reversals` (ids, do mais antigo), `reversed_amount` por entrada e `version` igual a 1 mais o número de estornos. `reversed_by` aparece quando fica totalmente estornada |
+
+O projetor troca o corpo da original e não reaplica as pernas dela. O extrato mostra `reversal_of` na entrada do estorno, e `reversed_amount` (e `reversed_by`, se total) nas entradas da original. Como a `version` da transação cresce a cada estorno, `GET /kura/v1/transactions/{transaction_id}?min_version=2` espera o primeiro estorno aparecer.
+
+## Onde está no código
+
+| Assunto | Pacote |
+|---|---|
+| Regras do hold (`MeasureCommit`, `BindRoute`, vencimento) | `internal/ledger/domain/hold.go` |
+| Reservar, capturar, cancelar | `internal/ledger/command` (`create_hold.go`, `settle_hold.go`) |
+| Vencimento em lote | `internal/ledger/command/expire_holds.go` e `internal/ledger/expiry` |
+| Regras do estorno | `internal/ledger/domain/reversal.go` e `internal/ledger/command/reverse_transaction.go` |
+| SQL do hold e do estorno | `internal/ledger/adapters/postgres` |
+
+Os fontes estão em [`kura`](https://github.com/kumi-blocks/kura/tree/develop/internal/ledger). Para o lançamento em si, veja [Contas, saldos e lançamentos](/arquitetura/kura/conceitos/contas-e-lancamentos) e o [fluxo de um lançamento](/arquitetura/kura/fluxos/transacao-no-ledger).

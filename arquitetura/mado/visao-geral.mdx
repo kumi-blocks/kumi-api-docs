@@ -1,0 +1,189 @@
+---
+title: "Mado: visão geral"
+description: "O console web da Kumi: o BFF em Go, a SPA, a sessão no Postgres e como o Mado fala com Kagi, Kanri, Kura, Nagare e Kiroku."
+---
+
+O Mado é o console web da Kumi. É por ele que o admin de um cliente gerencia equipe, apps, login, ledger, eventos e auditoria, e que o operador da Kumi gerencia tenants e planos. O desenho está no [ADR 24](https://github.com/kumi-blocks/architecture/blob/develop/adr/24-mado-console-web.md).
+
+O Mado é só mais um cliente da `/v1` dos serviços. Ele não guarda dado de negócio, não personifica ninguém e não muda nenhum outro serviço. O que ele guarda é a sessão de quem está logado.
+
+## Duas peças em um binário
+
+O repositório [`mado`](https://github.com/kumi-blocks/mado/tree/develop) gera um binário (`platform-mado`) e uma imagem.
+
+| Peça | Onde está | O que faz |
+|---|---|---|
+| SPA | `web/` | React, Vite, TanStack Router e TanStack Query. É embutida no binário por `go:embed` (`internal/platform/webui`). O navegador nunca guarda token |
+| BFF | `internal/console/` | A API própria do console em `/bff/*` e o proxy dos produtos em `/api/<serviço>/*` |
+| Worker | `internal/console/command` (`SweepSessions`) | Apaga sessões vencidas e logins que não terminaram |
+
+O `RUN_MODE` escolhe o que roda no processo:
+
+| `RUN_MODE` | O que roda |
+|---|---|
+| `api` | `/bff/*`, `/api/<serviço>/*` e a SPA |
+| `worker` | só a limpeza de sessões, a cada `MADO_SWEEP_EVERY` (padrão 5 min) |
+| `all` (padrão) | os dois no mesmo processo |
+
+O binário também aceita `openapi` (imprime o contrato do `/bff`), `healthcheck` e `migrate up|status`.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  subgraph Browser["Navegador"]
+    SPA["SPA React"]
+  end
+  subgraph Mado["platform-mado"]
+    WEB["webui: serve a SPA"]
+    BFF["httpapi: /bff/*"]
+    PX["proxy: /api/servico/*"]
+    CMD["command e query"]
+    SW["worker: limpeza de sessões"]
+  end
+  PG[("Postgres do Mado")]
+  KEYS["kumi-keys: cifra e assinatura"]
+  subgraph Prod["Serviços da Kumi"]
+    KAGI["Kagi"]
+    KANRI["Kanri"]
+    KURA["Kura"]
+    NAGARE["Nagare"]
+    KIROKU["Kiroku"]
+  end
+  SPA -->|"cookie __Host-mado"| WEB
+  SPA --> BFF
+  SPA --> PX
+  BFF --> CMD
+  PX --> CMD
+  CMD --> PG
+  CMD --> KEYS
+  SW --> PG
+  CMD -->|"API de login e OIDC"| KAGI
+  CMD -->|"token DPoP por produto"| KANRI
+  CMD -->|"token DPoP por produto"| KURA
+  CMD -->|"token DPoP por produto"| NAGARE
+  CMD -->|"token DPoP por produto"| KIROKU
+```
+
+### Pacotes
+
+| Pacote | Papel |
+|---|---|
+| `cmd/platform-mado` | `main`: `openapi`, `healthcheck`, `migrate` ou o processo |
+| `internal/platform/bootstrap` | liga tudo pela `kumi-runtime`, lê a configuração e monta o roteador |
+| `internal/console/domain` | `Session`, `Area`, `Catalog`, `Capabilities`, os erros `MADO-*` |
+| `internal/console/command` | os casos de uso: login, SSO, troca de senha, logout, chamada a produto, limpeza |
+| `internal/console/query` | `/bff/me` (capacidades) e `/bff/catalog` |
+| `internal/console/httpapi` | `/bff/*` em huma, e os guardas de sessão e de login |
+| `internal/console/proxy` | `/api/<serviço>/*` em `net/http` |
+| `internal/console/adapters/kagi` | cliente do Kagi: API de login, token, revogação e as chaves do console |
+| `internal/console/adapters/upstream` | cliente HTTP dos produtos, com a prova DPoP |
+| `internal/console/adapters/contract` | de onde vem o contratado: Kanri ou arquivo |
+| `internal/console/adapters/openapi` | lê os contratos copiados e monta as operações |
+| `internal/console/adapters/postgres` | sessões e logins em andamento |
+| `contracts/` | cópia do OpenAPI de cada produto, embutida no binário |
+| `migrations/mado` | migrações do goose, embutidas |
+
+O contrato do `/bff` é code-first (huma): `api/openapi/mado.v1.yaml` é gerado do código, e a SPA gera os tipos dele e dos produtos.
+
+## Como o Mado chama os outros serviços
+
+O Mado fala com o Kagi de três jeitos e com os outros produtos de um.
+
+| Chamada | Para quê | Como se autentica |
+|---|---|---|
+| `POST /v1/sign-in/*` do Kagi | os passos do login na tela do console | cliente `console` da plataforma: um JWT assinado a cada chamada no cabeçalho `Kumi-Client-Assertion`, com o IP e o user agent do navegador dentro |
+| Endpoint de token do Kagi | trocar o código do login e renovar tokens por produto | `private_key_jwt` do app `<tid>.console` do tenant, mais uma prova DPoP |
+| Revogação do Kagi | sair | `private_key_jwt` do app `<tid>.console` |
+| `/api/<serviço>/*` | tudo o que as telas fazem nos produtos | `Authorization: DPoP` com o token do produto e uma prova nova |
+
+As duas identidades usam a mesma chave: o Mado assina com o anel `mado-client` da `kumi-keys` (ES256) e publica as chaves públicas em `GET /bff/jwks`. O app de console de cada tenant precisa confiar nesse `jwks_uri`, senão o login falha.
+
+### O proxy dos produtos
+
+O proxy só repassa o que o OpenAPI do produto declara. Os YAML ficam em `contracts/` (copiados dos repositórios dos produtos com `make contracts`) e entram no binário. Na subida, para cada produto com URL configurada, o Mado lê o contrato e monta o catálogo de operações.
+
+- O caminho é `/api/<serviço>/<caminho do contrato>`. Por exemplo, `/api/kura/kura/v1/accounts` vira `GET /kura/v1/accounts` no Kura, e `/api/kagi/v1/apps` vira `GET /v1/apps` no Kagi.
+- Uma chamada que não casa com nenhuma operação responde `404` com `MADO-0004` e não sai para o produto. Operação pública (sem escopo) ou que aceita mais de um escopo fica de fora.
+- Só passam `Content-Type`, `Accept`, `Accept-Language`, `Idempotency-Key`, `If-Match` e `Traceparent`. O Mado põe `Authorization: DPoP` e `DPoP`.
+- Na volta, `Set-Cookie`, `WWW-Authenticate` e os cabeçalhos de CORS e de segurança do produto são removidos.
+- O corpo de ida vai até 1 MiB (`MADO-0008` acima disso). A volta é repassada em streaming. O tempo limite é de 30 s e o Mado não segue redirecionamento.
+- O destino é a origem pública de cada produto (`MADO_UPSTREAM_<SERVIÇO>_URL`), para o `htu` da prova DPoP bater com o que o produto confere. Produto sem URL é "não instalado" e some do menu.
+- O token de cada produto é pedido ao Kagi pelo refresh token da sessão com `resource=urn:kumi:<produto>` e guardado até perto de vencer.
+- Quando um produto responde `401` com `insufficient_user_authentication`, o Mado devolve `MADO-0001` (segundo fator necessário). A SPA trata isso entrando de novo, como descrito em [login no console](/arquitetura/mado/fluxos/login-no-console).
+
+O produto continua dono da autorização. O Mado só decide o que mostrar e o que repassar.
+
+### Contratado, instalado e permitido
+
+O menu é a interseção de três fontes, calculada em `GET /bff/me`. Os detalhes estão em [áreas, escopos e profiles](/arquitetura/mado/conceitos/areas-do-console).
+
+| Fonte | De onde vem |
+|---|---|
+| Contratado | `MADO_CONTRACT_SOURCE=kanri` (padrão, SaaS): `GET /kanri/v1/tenant` com o token da sessão, guardado 60 s por sessão. `file` (BYOC): o `tenants.json` de `TENANCY_FEED_FILE`, lido a cada chamada |
+| Instalado | os produtos com `MADO_UPSTREAM_<SERVIÇO>_URL` |
+| Permitido | os escopos que o Kagi pôs em cada token de produto |
+
+## Sessão
+
+A sessão fica no Postgres do Mado (`DATABASE_URL`). Não há RLS, porque a tabela não guarda dado de negócio e toda leitura é pela chave da sessão.
+
+| Tabela | Conteúdo |
+|---|---|
+| `sessions` | uma linha por pessoa logada: tenant, área, `sub`, nome, email, `amr`, token CSRF, thumbprint da chave DPoP, e (cifrados) a chave DPoP, o refresh token e o id token |
+| `session_tokens` | o access token de cada produto (cifrado), os escopos e o vencimento, por `resource` |
+| `sign_in_flows` | os logins em andamento. Veja [login no console](/arquitetura/mado/fluxos/login-no-console) |
+
+- O cookie `__Host-mado` leva só o id da sessão (256 bits aleatórios). O banco guarda o SHA-256 dele, então uma cópia do banco não abre sessão.
+- As colunas de segredo são cifradas com o `Cipher` da `kumi-keys` (`KEYS_CIPHER_KEY=mado-sessions`). Em dev a KEK está no Vault Transit (`KEYS_PROVIDER=vault`); no perfil local, em um diretório (`local`).
+- A sessão vale no máximo 8 h desde o login e expira após 30 min sem uso. O `last_seen_at` é gravado no máximo uma vez por minuto.
+- O refresh token é rotativo e de uso único. Quando um token de produto precisa ser renovado, o Mado trava a linha da sessão (`FOR UPDATE`) e relê o token depois do lock: duas abas ou duas réplicas renovando juntas não queimam o refresh.
+- Refresh recusado pelo Kagi apaga a sessão. Desativar a pessoa no Kagi derruba o console quando o token vence.
+- O Mado repassa o IP do navegador ao Kagi (`X-Forwarded-For` e uma claim da asserção), que aplica a lista de IPs do tenant no login e a cada renovação. Um refresh recusado por endereço volta como `MADO-0017`.
+
+## Defesas do navegador
+
+- Toda chamada que não é `GET`, `HEAD` ou `OPTIONS` precisa de `Origin` igual a `MADO_PUBLIC_ORIGIN` e do cabeçalho `X-Mado-CSRF`, com o token lido de `GET /bff/me`. Senão: `MADO-0003`.
+- Os cookies são `__Host-`, `Secure`, `HttpOnly` e `SameSite=Strict`. A única exceção é o cookie do retorno do SSO (`__Host-mado-sso`, `Lax`).
+- Toda resposta leva `Content-Security-Policy` com `default-src 'self'` e `frame-ancestors 'none'`, mais `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e `Cross-Origin-Opener-Policy: same-origin`. O Mado não define cabeçalhos CORS.
+- `MADO_TRUSTED_PROXIES` lista os CIDRs dos gateways. Só além deles o `X-Forwarded-For` vale como endereço do navegador.
+- `MADO_SIGN_IN_RATE_PER_MINUTE` (padrão 120, `0` desliga) limita os passos do login por endereço, antes de chegar ao Kagi. Os limites finos e o bloqueio por email são do Kagi.
+
+## Configuração
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `DATABASE_URL` | obrigatória | Postgres das sessões |
+| `MADO_PUBLIC_ORIGIN` | obrigatória | origem do console, como `https://console.kumi.dev` |
+| `MADO_KAGI_ISSUER` | obrigatória | issuer OIDC do Kagi |
+| `MADO_UPSTREAM_KAGI_URL` | obrigatória | o Kagi é sempre necessário: as telas da organização são dele |
+| `MADO_UPSTREAM_KANRI_URL` | obrigatória com `MADO_CONTRACT_SOURCE=kanri` | idem para o Kanri |
+| `MADO_UPSTREAM_KURA_URL`, `MADO_UPSTREAM_NAGARE_URL`, `MADO_UPSTREAM_KIROKU_URL` | vazio | produto sem URL não está instalado |
+| `MADO_PLATFORM_TENANT_ID` | vazio | `tid` que abre a área de operação. Vazio no BYOC |
+| `MADO_CONTRACT_SOURCE`, `TENANCY_FEED_FILE` | `kanri`, `/etc/kumi/tenancy/tenants.json` | de onde vem o contratado |
+| `MADO_CLIENT_SIGNING_RING` | `mado-client` | anel da chave do `private_key_jwt` |
+| `KEYS_PROVIDER`, `KEYS_*` | | porta de chaves: `vault` ou `local` |
+| `MADO_TRUSTED_PROXIES` | vazio | CIDRs dos gateways |
+| `MADO_SIGN_IN_RATE_PER_MINUTE` | `120` | pedidos de login por minuto por endereço |
+| `MADO_SWEEP_EVERY` | `5m` | ciclo da limpeza de sessões |
+
+## Dependências
+
+| Serviço | O que o Mado precisa dele |
+|---|---|
+| [Kagi](/arquitetura/kagi/visao-geral) | API de login (`/v1/sign-in/*`), endpoint de token, revogação, discovery OIDC e a `/v1` de pessoas, profiles, apps e políticas |
+| [Kanri](/arquitetura/kanri/visao-geral) | o contrato do tenant e a operação de tenants e planos |
+| [Kura](/arquitetura/kura/visao-geral), [Nagare](/arquitetura/nagare/visao-geral), [Kiroku](/arquitetura/kiroku/visao-geral) | as operações que as telas de ledger, eventos e auditoria chamam |
+| `kumi-keys` | cifra das sessões e assinatura da chave do console |
+| Postgres | as sessões |
+
+Veja também como os serviços se conectam em [como se conectam](/visao-geral/como-se-conectam).
+
+<CardGroup>
+  <Card title="Login no console" href="/arquitetura/mado/fluxos/login-no-console">
+    Senha, segundo fator e SSO do tenant.
+  </Card>
+  <Card title="Áreas, escopos e profiles" href="/arquitetura/mado/conceitos/areas-do-console">
+    O que cada pessoa vê e como as pessoas de um cliente entram.
+  </Card>
+</CardGroup>

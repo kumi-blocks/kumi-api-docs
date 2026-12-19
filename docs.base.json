@@ -1,0 +1,106 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Kumi",
+  "colors": {
+    "primary": "#0B5CAD",
+    "light": "#4C8FD6",
+    "dark": "#0B5CAD"
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Visão geral",
+        "groups": [
+          {
+            "group": "Comece aqui",
+            "pages": [
+              "index",
+              "visao-geral/modulos",
+              "visao-geral/como-se-conectam"
+            ]
+          },
+          {
+            "group": "Implantação",
+            "pages": [
+              "implantacao/byoc"
+            ]
+          },
+          {
+            "group": "Referência",
+            "pages": [
+              "erros"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Arquitetura",
+        "groups": [
+          {
+            "group": "Kagi",
+            "pages": [
+              "arquitetura/kagi/visao-geral",
+              "arquitetura/kagi/fluxos/login-e-sso",
+              "arquitetura/kagi/conceitos/tokens",
+              "arquitetura/kagi/conceitos/escopos-e-perfis"
+            ]
+          },
+          {
+            "group": "Mado: console",
+            "pages": [
+              "arquitetura/mado/visao-geral",
+              "arquitetura/mado/fluxos/login-no-console",
+              "arquitetura/mado/conceitos/areas-do-console"
+            ]
+          },
+          {
+            "group": "Kanri: tenants",
+            "pages": [
+              "arquitetura/kanri/visao-geral",
+              "arquitetura/kanri/fluxos/onboarding-de-tenant",
+              "arquitetura/kanri/fluxos/licenciamento",
+              "arquitetura/kanri/conceitos/tenants-e-produtos"
+            ]
+          },
+          {
+            "group": "Kura: ledger",
+            "pages": [
+              "arquitetura/kura/visao-geral",
+              "arquitetura/kura/fluxos/transacao-no-ledger",
+              "arquitetura/kura/conceitos/contas-e-lancamentos",
+              "arquitetura/kura/conceitos/holds-e-estornos",
+              "arquitetura/kura/conceitos/idempotencia-e-paginacao"
+            ]
+          },
+          {
+            "group": "Nagare: eventos e webhooks",
+            "pages": [
+              "arquitetura/nagare/visao-geral",
+              "arquitetura/nagare/fluxos/eventos-e-webhooks",
+              "arquitetura/nagare/conceitos/entrega-e-reentrega"
+            ]
+          },
+          {
+            "group": "Kiroku: auditoria",
+            "pages": [
+              "arquitetura/kiroku/visao-geral",
+              "arquitetura/kiroku/fluxos/auditoria",
+              "arquitetura/kiroku/conceitos/integridade-da-trilha"
+            ]
+          },
+          {
+            "group": "Bibliotecas",
+            "pages": [
+              "arquitetura/libs/visao-geral",
+              "arquitetura/libs/fluxos/armazenamento",
+              "arquitetura/libs/conceitos/autenticacao-nas-apis",
+              "arquitetura/libs/conceitos/erros",
+              "arquitetura/libs/conceitos/isolamento-por-tenant"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

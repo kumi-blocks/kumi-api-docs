@@ -1,0 +1,197 @@
+---
+title: "Escopos e perfis"
+description: "O catálogo de escopos, as marcas de cada escopo, os profiles de sistema e do tenant, os profiles só da plataforma e como tudo vira o scope do token."
+---
+
+O acesso na Kumi é decidido por **escopos**. Um escopo é uma permissão com nome fixo, como `kura:ledgers:read`. Um **profile** é um nome para um conjunto de escopos, e a pessoa recebe profiles e, se for o caso, escopos soltos. O Kagi calcula o que a pessoa de fato tem e põe o resultado no `scope` do token (veja [tokens](/arquitetura/kagi/conceitos/tokens)).
+
+As decisões estão nos ADRs [26](https://github.com/kumi-blocks/architecture/blob/develop/adr/26-profiles-do-tenant-e-profiles-da-plataforma.md) e [32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). O que vale é o catálogo embutido no binário: `kagi/identity/adapters/catalog`.
+
+## Do contrato ao token
+
+```mermaid
+flowchart LR
+    contract["x-kumi-scopes no contrato do produto"] -->|make contracts| gen["products/produto.yaml"]
+    own["scopes.yaml: escopos do Kagi, base e profiles"] --> catalog["Catálogo do binário"]
+    gen --> catalog
+    catalog --> sys["Profiles de sistema"]
+    tenant["Profiles do tenant"] --> eff["Escopos efetivos da pessoa"]
+    sys --> eff
+    loose["Escopos soltos da pessoa"] --> eff
+    base["Escopo de base"] --> eff
+    eff -->|interseção com o pedido| token["scope do access token"]
+    token --> product["Rota do produto exige o escopo"]
+```
+
+## Formato e módulos
+
+O nome é `<módulo>:<recurso>:<ação>`, em inglês. O módulo é o produto, e há um por produto: `kura`, `nagare`, `kanri`, `kiroku` e `kagi`. A ação é `read`, `write` ou um verbo próprio quando alguém precisa de uma sem a outra (`reverse`, `verify`, `lifecycle`, `onboard`, `mfa`, `status`).
+
+O módulo também diz a audiência do token: um escopo `kura:...` só entra em token com `aud` `kura`.
+
+### Quem declara os escopos
+
+| Módulo | Onde é declarado |
+|---|---|
+| `kura`, `nagare`, `kanri`, `kiroku` | No bloco `x-kumi-scopes` do contrato OpenAPI do próprio produto. `make contracts` regrava `kagi/identity/adapters/catalog/products/*.yaml`, e `make contracts-check` falha quando algum arquivo diverge do contrato |
+| `kagi` | No `scopes.yaml` do catálogo, no repositório do Kagi |
+
+Os arquivos de `products/` são gerados e não se editam à mão. Cada escopo leva uma descrição em inglês e um rótulo `en` e `pt` com a página do console a que serve. `GET /v1/scopes` devolve o catálogo inteiro com as marcas e os profiles de sistema, e qualquer token de um tenant utilizável pode ler.
+
+## Marcas
+
+Cada escopo pode ter marcas, que mudam como ele é concedido e usado:
+
+| Marca | Efeito |
+|---|---|
+| `platform_only` | Só se concede no tenant da plataforma. Fora dele, o catálogo o esconde e a concessão é recusada (`scope_platform_only`, `KAGI-0010`) |
+| `money` | Move dinheiro. O produto exige token ligado a DPoP e `amr` com `mfa`; o Kagi não emite sem DPoP |
+| `step_up` | O console pede o segundo fator antes de enviar a chamada |
+| `separated` | Fica fora de todo profile de sistema e se concede escopo a escopo. Nenhum escopo do catálogo atual usa a marca |
+| `baseline` | Toda pessoa de todo tenant tem, e nenhum profile ou escrita concede ou tira |
+
+O console lê as marcas de `GET /v1/scopes` para saber quais chamadas pedem o segundo fator.
+
+### Escopos do Kagi
+
+| Escopo | Para quê | Marcas |
+|---|---|---|
+| `kagi:users:read`, `kagi:users:write`, `kagi:users:status`, `kagi:users:mfa` | Ler pessoas, criar e mudar acesso, desativar, ativar e destravar, resetar o segundo fator de outra pessoa | `write` e `mfa` com `step_up` |
+| `kagi:profiles:read`, `kagi:profiles:write` | Profiles do tenant | `write` com `step_up` |
+| `kagi:apps:read`, `kagi:apps:write` | Apps M2M | `write` com `step_up` |
+| `kagi:idps:read`, `kagi:idps:write` | Provedores e domínios do SSO | `write` com `step_up` |
+| `kagi:policies:read`, `kagi:policies:write` | Políticas de senha, recuperação, segundo fator, SSO e configurações | `write` com `step_up` |
+| `kagi:allowlist:read`, `kagi:allowlist:write` | Lista de IPs | `write` com `step_up` |
+| `kagi:messaging:read`, `kagi:messaging:write` | Provedores de email e SMS | nenhuma |
+| `kagi:branding:read`, `kagi:branding:write` | Marca do tenant | `write` com `step_up` |
+| `kagi:audit:read` | Trilha do Kagi (rota descontinuada, a trilha do tenant está no Kiroku) | nenhuma |
+| `kagi:tenants:write` | Aplicar o estado de um tenant e criar o app admin dele | `platform_only` |
+| `kagi:tenants:onboard` | Onboarding das primeiras pessoas de um cliente | `platform_only`, `step_up` |
+| `kagi:keys:read`, `kagi:keys:write` | Chaves de assinatura | `platform_only`, `write` com `step_up` |
+
+### Escopos dos produtos
+
+Gerados dos contratos. Para consultar o que cada um faz, o `GET /v1/scopes` traz a descrição.
+
+<AccordionGroup>
+  <Accordion title="kura">
+    `kura:ledgers:read`, `kura:ledgers:write`, `kura:assets:read`, `kura:assets:write`, `kura:accounts:read`, `kura:accounts:write`, `kura:holders:read`, `kura:holders:write`, `kura:balances:read`, `kura:statements:read`, `kura:transactions:read`, `kura:holds:read`, `kura:routes:read`, `kura:routes:write`, `kura:fees:read`.
+
+    Com `step_up`: `kura:limits:write` e `kura:fees:write`. Com `money`: `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`.
+  </Accordion>
+  <Accordion title="nagare">
+    `nagare:subscriptions:read`, `nagare:subscriptions:write`, `nagare:deliveries:read`, `nagare:deliveries:write`, `nagare:events:read`.
+  </Accordion>
+  <Accordion title="kiroku">
+    `kiroku:audit:read`, `kiroku:audit:verify`. Com `step_up`: `kiroku:exports:write` e `kiroku:settings:write`.
+  </Accordion>
+  <Accordion title="kanri">
+    `kanri:tenant:read` é o escopo de base. Todos os outros são `platform_only`: `kanri:tenants:read`, `kanri:tenants:write`, `kanri:tenants:lifecycle` (também `step_up`), `kanri:licenses:read`, `kanri:registry:write`, `kanri:plans:read` e `kanri:plans:write`.
+  </Accordion>
+</AccordionGroup>
+
+### O escopo de base
+
+`kanri:tenant:read` é o único escopo de base. Toda pessoa de qualquer tenant o tem, sejam quais forem seus profiles, porque ler o próprio tenant é o que o console faz para saber quais produtos mostrar. Um escopo de base não pode ser `platform_only`. Se um profile ou uma pessoa o lista, o Kagi recusa com erro de validação. Um app não recebe a base: ele tem só os escopos do próprio cadastro.
+
+## Profiles
+
+### Profiles de sistema
+
+Vêm do binário, são somente leitura e nenhum tenant pode reaproveitar o nome. Cada um é uma regra sobre o catálogo (módulos, ações e marcas incluídas e excluídas), que o Kagi expande em uma lista de escopos. Por isso um escopo novo de produto entra sozinho nos profiles que a regra cobre.
+
+| Profile | Onde existe | O que dá |
+|---|---|---|
+| `tenant-admin` | Cliente e plataforma | Todos os escopos de todos os módulos, menos os `platform_only` e os `separated` |
+| `viewer` | Cliente e plataforma | Toda ação `read` de todo módulo, menos os `platform_only` |
+| `auditor` | Cliente e plataforma | `kiroku:audit:read` e `kiroku:audit:verify` |
+| `platform-operator` | Só a plataforma | Todos os escopos `platform_only` e `kagi:audit:read` |
+| `platform-viewer` | Só a plataforma | Os escopos `platform_only` de leitura (`kanri:tenants:read`, `kanri:licenses:read`, `kanri:plans:read`, `kagi:keys:read`) e `kagi:audit:read` |
+
+Um profile que contém algum escopo `platform_only` é de plataforma: fica fora de `GET /v1/profiles` e de `GET /v1/scopes` nos tenants de clientes e não se concede neles. O catálogo se recusa a carregar se o `tenant-admin` tiver escopo `platform_only` ou se um profile não tiver nenhum escopo.
+
+### Profiles do tenant
+
+O tenant cria os profiles dele pela API (`/v1/profiles`), sobre o catálogo. O Kagi guarda cada um como `Role` do Casdoor, na organização do tenant, com as colunas `scopes`, `updated_time` e `recompute_pending`.
+
+| Regra | Valor |
+|---|---|
+| Nome | `^[a-z][a-z0-9-]{1,62}$` e diferente de qualquer profile de sistema |
+| Quantidade | Até `KAGI_MAX_PROFILES` por tenant, 50 por padrão (`quota_exceeded`) |
+| Escopos | De 1 a 200, todos do catálogo (`scope_not_in_catalog`, `KAGI-0003`), nenhum de base, nenhum `platform_only` fora da plataforma |
+| Produtos | Só escopos de produto contratado, quando o Kagi conhece os produtos do tenant (estado vindo do Kanri com `version` acima de 0). `kagi` e `kanri` valem sempre |
+| Segundo fator | Criar, mudar e apagar profile exige token de pessoa com `mfa`, porque muda o acesso de várias pessoas de uma vez |
+| Apagar | Um profile que pessoas têm responde `409` `profile_in_use` (`KAGI-0022`) com `users_count` |
+
+### Regra contra escalada
+
+Só se concede o que o autor tem. Vale para todo escopo e para profile, pessoa e app: criar ou mudar profile, `POST /v1/users`, `PUT /v1/users/{user_id}/access`, `POST /v1/apps` e `PUT /v1/apps/{app_id}/scopes`. A conta usa o que o autor tem no banco, não o que o token dele carrega, porque um token enviado ao Kagi só tem escopos do Kagi. Manter um escopo que o alvo já tem não conta como conceder. Violação responde `scope_not_held` (`KAGI-0011`).
+
+Só há exceção para quem age em nome do sistema (workers, eventos) e para o app admin que o operador da plataforma cria para outro tenant (`POST /v1/tenants/{tenant_id}/admin-apps`), que recebe o `tenant-admin` do tenant alvo.
+
+### O último admin
+
+O Kagi recusa (`last_tenant_admin`, `KAGI-0021`) tirar o `tenant-admin` ou desativar a última pessoa ativa que o tem. Quando o tenant exige SSO, o mesmo vale para a última pessoa com a marca de emergência.
+
+## Como a pessoa recebe acesso
+
+A pessoa guarda duas listas, `Profiles` e `ExtraScopes` (os escopos soltos), e uma terceira calculada, `EffectiveScopes`. São colunas da tabela `user` do motor, e o token lê a terceira.
+
+```mermaid
+flowchart TD
+    p["Profiles da pessoa"] --> u["União com os escopos soltos"]
+    s["Escopos soltos"] --> u
+    u --> d{"Tenant da plataforma?"}
+    d -->|nao| drop["Tira os escopos platform_only"]
+    d -->|sim| keep["Mantém todos"]
+    drop --> add["Soma o escopo de base"]
+    keep --> add
+    add --> eff["EffectiveScopes"]
+```
+
+O Kagi recalcula `EffectiveScopes`:
+
+- ao criar a pessoa e ao mudar o acesso dela (`PUT /v1/users/{user_id}/access`);
+- ao mudar um profile do tenant: os escopos das pessoas são recalculados na hora, e quem falhar fica pendente (`recompute_pending`) até o worker `profile-recompute` tentar de novo, a cada `KAGI_PROFILE_RECOMPUTE_EVERY` (1 min);
+- na partida dos workers do Kagi, para todas as pessoas de todos os tenants provisionados, caso o catálogo do binário tenha mudado.
+
+O token não carrega o profile, só o `scope` resultante. Perder um escopo vale no próximo refresh, em até 5 minutos. Mudar o acesso de uma pessoa não revoga os tokens que ela já tem: eles vencem sozinhos.
+
+### Pessoas e apps
+
+| | Pessoa | App M2M |
+|---|---|---|
+| Acesso vem de | `Profiles` e `ExtraScopes` | Lista de escopos do app (`Scopes`), sem profile |
+| `scope` do token | Os efetivos, cortados pelo pedido | Os do app, cortados pelo pedido |
+| Base | Sim | Não |
+| `amr` | Sim | Não |
+
+Em todo tenant, o provisionamento cria um app `admin` com os escopos do `tenant-admin`; no tenant da plataforma, também os do `platform-operator`. A primeira pessoa da plataforma (`KAGI_BOOTSTRAP_ADMIN_*`) nasce com `tenant-admin` e `platform-operator`.
+
+## Plataforma e cliente
+
+O tenant da plataforma é um tenant como os outros, com duas diferenças no acesso:
+
+- aceita os escopos e profiles `platform_only`, que os operadores da Kumi usam para operar os tenants dos clientes;
+- tem o segundo fator travado em `required`.
+
+Os escopos de produto no tenant da plataforma não têm efeito, porque a plataforma não contrata produto.
+
+<Warning>
+Um escopo `platform_only` nunca chega a um tenant de cliente: o catálogo o esconde, a concessão é recusada e o cálculo dos escopos efetivos o descarta, mesmo que algum registro antigo o tenha.
+</Warning>
+
+## Onde está no código
+
+| Peça | Caminho |
+|---|---|
+| Catálogo, marcas, regras de concessão | `kagi/identity/domain` (`catalog.go`, `profile.go`) |
+| Escopos, base e profiles de sistema | `kagi/identity/adapters/catalog` (`scopes.yaml`, `products/`) |
+| Casos de uso de profiles e pessoas | `kagi/identity/command` (`profiles.go`, `users.go`, `apps.go`, `tenants.go`) |
+| Rotas | `kagi/identity/httpapi` (`profiles.go`, `identities.go`) |
+| Leitura do `scope` pelo token | `object` (`token_jwt.go`), `kumi` (`claims.go`) |
+
+## Veja também
+
+- [Tokens](/arquitetura/kagi/conceitos/tokens)
+- [Visão geral do Kagi](/arquitetura/kagi/visao-geral)

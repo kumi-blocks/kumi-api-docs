@@ -1,0 +1,190 @@
+---
+title: "Kagi: visão geral"
+description: "O serviço de identidade da Kumi: quem emite os tokens, guarda as pessoas de cada tenant e como é construído sobre o Casdoor."
+---
+
+O Kagi é o serviço de identidade da Kumi. Ele é o único emissor de token da plataforma: Kura, Nagare, Kanri, Kiroku e o próprio Kagi aceitam só tokens que ele assinou. Também guarda, para a plataforma e para cada tenant, as pessoas, os apps M2M, os profiles, os provedores de SSO, os domínios verificados, a lista de IPs e a marca.
+
+Ele é um fork do [Casdoor](https://github.com/casdoor/casdoor) v4.29.0 (Apache 2.0), mantido como código da Kumi. É um repositório, um módulo Go e um binário.
+
+<Note>
+O Kagi não tem frontend nem página de login. Quem apresenta a tela de login é o console (Mado), que fala com o Kagi pela API `/v1`. Veja [login e SSO](/arquitetura/kagi/fluxos/login-e-sso).
+</Note>
+
+## Papel na Kumi
+
+| O Kagi faz | O Kagi não faz |
+|---|---|
+| Emite access token, id token e refresh token (OAuth 2.0 e OIDC) | Decidir plano, cota ou ciclo de vida do tenant: isso é do Kanri, que empurra o estado por `PUT /v1/tenants/{tenant_id}` |
+| Autentica a pessoa: senha, segundo fator e SSO do tenant | Servir página de login, de recuperação de senha ou de administração |
+| Guarda pessoas, apps, profiles e escopos de cada tenant | Guardar a trilha de auditoria: ele publica os fatos e o Kiroku guarda |
+| Publica revogações de acesso e rotação de chaves | Verificar token de produto: cada produto verifica sozinho com a `kumi-auth` |
+
+O Kagi, o Kanri e o Mado são serviços de plataforma. Só os produtos financeiros são vendidos separadamente (ADR 30).
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    subgraph clients["Quem chama"]
+        mado["Mado, console"]
+        kanri["Kanri"]
+        apps["Apps M2M do tenant"]
+    end
+
+    subgraph kagi["Processo do Kagi"]
+        filter["Filtro de superfície"]
+        v1["/v1: kagi/identity"]
+        proto["OAuth e OIDC: object, controllers"]
+        kumi["kumi: claims, chaves, MFA"]
+        workers["Workers: relay e rotation"]
+    end
+
+    pg[("Postgres: schemas casdoor e identity")]
+    keyport["Porta de chaves: kumi-keys"]
+    kafka[("Kafka")]
+    storage["kumi-storage: logos"]
+    products["Kura, Nagare, Kanri, Kiroku"]
+    kiroku["Kiroku"]
+
+    mado --> filter
+    kanri --> filter
+    apps --> filter
+    filter --> v1
+    filter --> proto
+    v1 --> proto
+    proto --> kumi
+    v1 --> pg
+    proto --> pg
+    kumi --> keyport
+    workers --> pg
+    workers --> kafka
+    v1 --> storage
+    kafka --> products
+    kafka --> kiroku
+    products -->|JWKS| proto
+```
+
+Um mesmo processo serve a `/v1` e o protocolo OAuth e OIDC na mesma origem. `main.go` inicia o motor, chama `bootstrap.Start` e registra o filtro de superfície, que entrega `/v1/` ao roteador da Kumi.
+
+## Superfície pública
+
+`routers/kumi.go` define o que responde. Tudo fora da lista responde 404, com ou sem sessão, e também qualquer caminho que cite a organização ou a aplicação `built-in` do motor.
+
+| Superfície | Caminhos |
+|---|---|
+| API da Kumi | `/v1/...` |
+| Token, refresh, introspecção e revogação | `/api/login/oauth/access_token`, `/api/login/oauth/refresh_token`, `/api/login/oauth/introspect`, `/api/login/oauth/revoke` |
+| Usuário | `/api/userinfo`, `/api/user` |
+| Descoberta e chaves | `/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server`, `/.well-known/jwks`, `/.well-known/access-token-jwks` |
+
+O JWKS que os produtos usam é o `access-token-jwks`: só as chaves do anel de access token, para que um token assinado com a chave do id token nunca passe num produto.
+
+## As partes
+
+| Parte | Onde fica | O que faz |
+|---|---|---|
+| Motor herdado do Casdoor | `object`, `controllers`, `routers`, `idp` e pacotes de apoio na raiz | OAuth e OIDC, usuário, organização, aplicação, MFA TOTP, cliente OIDC para o SSO. Mudado no lugar quando a Kumi precisa de outro comportamento |
+| Regras puras da Kumi | `kumi` | Regra do token (`ApplyTokenRule`), `amr`, DPoP e dinheiro, porta de chaves, cifra de campos, senha temporária |
+| API `/v1` | `kagi/identity` | Domínio, casos de uso, consultas, rotas, catálogo de escopos, códigos `KAGI-*` |
+| Subida e migrações | `kagi/platform/bootstrap`, `kagi/platform/migrate` | Configuração, workers, tarefas de partida, migração goose |
+| Banco da Kumi | `kagi/migrations` | Migrações do schema de identidade |
+| Contrato | `kagi/api/openapi/kagi.v1.yaml` | Gerado do código; um teste falha se divergir |
+| Testes ponta a ponta | `kagi/e2e` | O fork sobre Postgres e Kafka em Testcontainers |
+
+### Dentro de `kagi/identity`
+
+| Pacote | Papel |
+|---|---|
+| `domain` | Tipos e regras sem I/O: tenant, pessoa, app, catálogo, fluxo de login, SSO, auditoria |
+| `command` | Casos de uso que escrevem (cada um com auditoria e, quando cabe, evento no outbox) |
+| `query` | Consultas de leitura |
+| `httpapi` | Rotas da `/v1`, política de rota gerada do contrato, autenticação do cliente de console |
+| `adapters/directory` | Chama o motor (`object`) direto: pessoas, apps, provedores, login, SSO |
+| `adapters/postgres` | Tabelas do schema de identidade, auditoria e outbox |
+| `adapters/catalog` | Catálogo de escopos embutido no binário |
+| `adapters/dns`, `adapters/objectstore` | Verificação de domínio por TXT e armazenamento de logos |
+| `contract`, `errcodes` | Payload dos eventos e códigos de erro `KAGI-*` |
+
+## Casdoor como código da Kumi
+
+A ADR 31 inverteu a regra da ADR 06: o código do Casdoor é do Kagi. Na prática:
+
+- **Mudar no lugar.** Uma regra da Kumi entra na função do motor que tem o comportamento, no ponto certo do fluxo, e não num gancho antes ou depois. Exemplo: a recusa por `resource` acontece dentro do `RefreshToken`, antes de girar o refresh token.
+- **Dado da Kumi é coluna.** Perfis e escopos da pessoa são colunas da struct `User` (`Profiles`, `ExtraScopes`, `EffectiveScopes`), não JSON em `properties`.
+- **O `Sync2` do xorm é o dono do schema `casdoor`.** Mudança de tabela do motor é um campo com tag na struct. DDL solto é proibido, porque o `Sync2` o desfaz a cada subida.
+- **Sem acompanhar o upstream.** O repositório não segue os commits do Casdoor. Correção de segurança é portada à mão, com teste.
+- **O que não é usado saiu.** Os frontends `web` e `web-old`, as páginas hospedadas e as rotas `/api/*` de administração do Casdoor foram removidos. O filtro de superfície continua como defesa em profundidade.
+- **Grants.** Só `authorization_code` com PKCE, `refresh_token` e `client_credentials` (`kumi.IsGrantAllowed`).
+- **Só Postgres.**
+
+## Banco
+
+Um banco, dois schemas (`kagi/migrations/README.md`):
+
+| Schema | Dono do DDL | Conteúdo |
+|---|---|---|
+| `casdoor` | O motor, pelo `Sync2`, com o role `kagi_engine` | Tabelas do motor: `user`, `organization`, `application`, `token`, `cert` e outras |
+| `<DATABASE_SCHEMA>_identity` | Migrações goose (`kagi/migrations/identity`), com o role de migração | `tenants`, `audit_log`, `outbox`, `signing_keys`, `initial_credentials`, `sign_in_flows`, `sign_in_attempts`, `password_resets`, `tenant_domains`, `federated_identities` |
+
+O Kagi não cria o banco, o role do motor nem o schema `casdoor`: quem instala provisiona antes da primeira subida. A aplicação conecta com um role sem `BYPASSRLS`. As tabelas com dado de tenant têm RLS por `kumi.tenant_id`. `sign_in_flows` e `sign_in_attempts` ficam fora do RLS, porque o tenant ainda não é conhecido no começo do login.
+
+## Eventos e workers
+
+O Kagi publica pelo outbox, na mesma transação da mudança:
+
+| Tópico | Evento | Quem lê |
+|---|---|---|
+| `kagi.audit.v1` | `kagi.audit.recorded.v1` | Kiroku |
+| `kagi.access.v1` | `kagi.access.revoked.v1` | Produtos, pela `kumi-auth` |
+| `kagi.key.v1` | `kagi.key.rotated.v1` | Produtos, pela `kumi-auth` |
+
+`KAGI_WORKERS` (padrão `relay,rotation`) escolhe os laços que o processo roda:
+
+| Laço | O que faz |
+|---|---|
+| `relay` | Passa o outbox para o Kafka |
+| `rotation` | Gira o anel de chaves de assinatura (veja [tokens](/arquitetura/kagi/conceitos/tokens)) |
+
+Independentes dessa lista, os workers de partida e periódicos rodam sempre que o modo do processo inclui workers: provisionamento do tenant da plataforma e reconciliação de profiles e apps de console, preenchimento do email único de login, recálculo de profiles pendentes, limpeza de fluxos de login, nova checagem de domínios verificados e limpeza de tenants encerrados.
+
+## Dependências
+
+| Dependência | Para quê | Obrigatória |
+|---|---|---|
+| Postgres | Os dois schemas | Sim |
+| Kafka (`KAFKA_BROKERS`) | Outbox e leitura de revogações e rotações pela API do próprio Kagi | Sim |
+| Porta de chaves (`KEYS_PROVIDER`, `KEYS_SIGNING_RING`) | Assinar tokens e cifrar segredos: local, Vault ou KMS | Sim |
+| Kanri | Empurra o estado de cada tenant em `PUT /v1/tenants/{tenant_id}`; sem ele, o Kagi provisiona sozinho só o tenant da plataforma | Não |
+| Mado | É o cliente de login; o Kagi confia nas chaves de `KAGI_CONSOLE_JWKS_URI` | Para ter console |
+| `kumi-storage` (`KAGI_BRANDING_BUCKET`) | Logo do tenant; sem o bucket, o upload fica desligado | Não |
+| Email do ambiente (`KAGI_PASSWORD_RESET_EMAIL`) | Link de recuperação de senha; `off` por padrão | Não |
+| DNS | Verificar o TXT dos domínios do SSO | Para SSO |
+
+## Quem cuida de quê
+
+- **Dentro do Kagi:** tenant da plataforma e dos clientes como organizações do motor, apps `console` e M2M, pessoas, profiles, políticas de login, domínios, provedores, chaves.
+- **No Kanri:** nome comercial, plano e produtos contratados. O Kagi só guarda o status e a lista de produtos que recebe.
+- **Nos produtos:** a decisão de acesso a cada rota, com o `scope`, o `aud` e o `amr` do token.
+
+## Para continuar
+
+<CardGroup cols={2}>
+  <Card title="Login e SSO" href="/arquitetura/kagi/fluxos/login-e-sso">
+    Como a pessoa entra no console e como o SSO do tenant funciona.
+  </Card>
+  <Card title="Tokens" href="/arquitetura/kagi/conceitos/tokens">
+    Access token, audiência, rotação, DPoP e MFA.
+  </Card>
+  <Card title="Escopos e perfis" href="/arquitetura/kagi/conceitos/escopos-e-perfis">
+    O catálogo de escopos e os profiles de tenant e de plataforma.
+  </Card>
+  <Card title="Como os módulos se conectam" href="/visao-geral/como-se-conectam">
+    O lugar do Kagi entre os outros serviços.
+  </Card>
+</CardGroup>
+
+## Referências
+
+- Código: [`kumi-blocks/kagi`](https://github.com/kumi-blocks/kagi/tree/develop), com a `/v1` em [`kagi/identity`](https://github.com/kumi-blocks/kagi/tree/develop/kagi/identity)
+- ADRs: [06](https://github.com/kumi-blocks/architecture/blob/develop/adr/06-kagi-e-o-fork.md), [14](https://github.com/kumi-blocks/architecture/blob/develop/adr/14-kagi-v1-completa-e-binario-enxuto.md) e [31](https://github.com/kumi-blocks/architecture/blob/develop/adr/31-kagi-construido-sobre-o-casdoor.md)

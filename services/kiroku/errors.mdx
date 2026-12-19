@@ -1,0 +1,39 @@
+---
+title: "Erros"
+description: "Códigos de erro de Auditoria, por rota."
+---
+
+Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pelo `title`.
+
+| Rota | Códigos |
+|---|---|
+| `GET /kiroku/v1/checkpoints/keys` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/checkpoints` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/entries/{entry_id}/verify` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/entries/{entry_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/entries` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/exports/{export_id}/content` | `KIROKU-0002`, `KIROKU-0003`, `KIROKU-0004`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/exports/{export_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kiroku/v1/settings` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kiroku/v1/exports` | `KIROKU-0004`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kiroku/v1/verify` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /kiroku/v1/settings` | `KIROKU-0001`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+
+## Catálogo
+
+| Código | Status | Título |
+|---|---|---|
+| `KIROKU-0001` | 422 | Invalid settings |
+| `KIROKU-0002` | 409 | Export not ready |
+| `KIROKU-0003` | 410 | Export expired |
+| `KIROKU-0004` | 409 | Exports unavailable |
+| `KUMI-0001` | 400 | Validation failed |
+| `KUMI-0002` | 401 | Unauthenticated |
+| `KUMI-0003` | 403 | Module not contracted |
+| `KUMI-0004` | 403 | Insufficient scope |
+| `KUMI-0005` | 404 | Resource not found |
+| `KUMI-0011` | 400 | Invalid cursor |
+| `KUMI-0012` | 429 | Quota exceeded |
+| `KUMI-0013` | 401 | Tenant not resolved |
+| `KUMI-0014` | 500 | Internal error |
+| `KUMI-0015` | 503 | Service unavailable |

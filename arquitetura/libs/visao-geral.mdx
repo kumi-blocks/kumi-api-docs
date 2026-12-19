@@ -1,0 +1,122 @@
+---
+title: "Bibliotecas compartilhadas: visão geral"
+description: "As bibliotecas Go que todo serviço da Kumi usa para verificar o token, isolar o tenant, acessar o Postgres, publicar eventos, devolver erros e guardar arquivos."
+---
+
+As bibliotecas ficam no repositório [`libs`](https://github.com/kumi-blocks/libs/tree/develop). Cada pasta `kumi-*` é uma biblioteca com o próprio módulo Go. Elas guardam as regras que todo serviço aplica do mesmo jeito: quem pode chamar a API, de qual tenant é a requisição, como o dado é isolado, como um evento sai e como um erro é respondido.
+
+A regra do [ADR 02](https://github.com/kumi-blocks/architecture/blob/develop/adr/02-validacao-unica.md) explica o motivo: cada validação tem um dono só. Uma regra de borda ou de dados existe em uma implementação, e os seis serviços Go (Kagi, Mado, Kanri, Kura, Nagare e Kiroku) a importam. O resultado é que um serviço novo sobe com o mesmo bootstrap, os mesmos códigos de erro e a mesma forma de publicar eventos.
+
+<Note>
+As bibliotecas não conhecem nenhum serviço. Nenhuma importa o módulo de um produto, e uma regra que vale para um produto só fica no repositório do produto.
+</Note>
+
+## O que cada biblioteca dá a um serviço
+
+A coluna "Quem usa" lista os serviços que importam a biblioteca no código de produção (testes não contam). O `tools` é o repositório de ferramentas, com a CLI de licença e o serviço de exemplo.
+
+| Biblioteca | O que dá ao serviço | Quem usa |
+|---|---|---|
+| [`kumi-auth`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth) | Verifica o access token pelo JWKS, monta a política de escopos a partir do OpenAPI, exige DPoP e MFA nos escopos de dinheiro, recarrega o JWKS na rotação de chave, recusa token revogado por evento e entrega o registro de acesso. Detalhes em [autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis) | Kagi, Mado, Kanri, Kura, Nagare, Kiroku, `tools` |
+| [`kumi-core`](https://github.com/kumi-blocks/libs/tree/develop/kumi-core) | Catálogo de erros `KUMI-*` e o corpo problem+json, ids UUIDv7, dinheiro, paginação por cursor e relógio. Detalhes em [erros](/arquitetura/libs/conceitos/erros) | os seis serviços e `tools` |
+| [`kumi-events`](https://github.com/kumi-blocks/libs/tree/develop/kumi-events) | CloudEvents sobre Kafka ou Redpanda: relay do outbox, consumidor com inbox, retry e DLQ, convivência de versões e contrato AsyncAPI | Kagi, Kanri, Kura, Nagare, Kiroku |
+| [`kumi-keys`](https://github.com/kumi-blocks/libs/tree/develop/kumi-keys) | Porta de chaves: assinatura ES256 e cifra de segredos, por chave local, Vault Transit ou AWS KMS | Kagi, Mado, Nagare, Kiroku, `tools` |
+| [`kumi-license`](https://github.com/kumi-blocks/libs/tree/develop/kumi-license) | Formato e verificação offline da licença assinada. Licença vencida recusa operação administrativa com `KUMI-0017` | Kura, Nagare, `tools` |
+| [`kumi-openapi`](https://github.com/kumi-blocks/libs/tree/develop/kumi-openapi) | Serve o OpenAPI gerado do código com Swagger UI embutido e leva o catálogo de erros para o huma | os seis serviços |
+| [`kumi-ratelimit`](https://github.com/kumi-blocks/libs/tree/develop/kumi-ratelimit) | Rate limit do plano por tenant e produto, em memória ou no Valkey | Kura, Nagare, Kiroku |
+| [`kumi-runtime`](https://github.com/kumi-blocks/libs/tree/develop/kumi-runtime) | Bootstrap do binário: configuração por ambiente, `RUN_MODE`, `/healthz` e `/readyz`, shutdown e OpenTelemetry | os seis serviços |
+| [`kumi-storage`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage) | Porta de object storage com S3, MinIO, Azure Blob, Google Cloud Storage e diretório local. Detalhes em [armazenamento](/arquitetura/libs/fluxos/armazenamento) | Kagi, Kiroku |
+| [`kumi-store`](https://github.com/kumi-blocks/libs/tree/develop/kumi-store) | Pool do Postgres, transação por tenant com RLS e o outbox | os seis serviços |
+| [`kumi-tenancy`](https://github.com/kumi-blocks/libs/tree/develop/kumi-tenancy) | Tenant no contexto a partir do `tid` verificado e o registro de tenants que o Kanri publica. Detalhes em [isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant) | os seis serviços e `tools` |
+| [`kumi-testkit`](https://github.com/kumi-blocks/libs/tree/develop/kumi-testkit) | Contêineres, tenants, token local e asserts de CloudEvents para os testes de integração | os testes de todos os serviços |
+
+## Como as bibliotecas se apoiam
+
+O `kumi-core` é a base: não depende de nenhuma outra. O `kumi-keys`, o `kumi-storage` e o `kumi-runtime` também não dependem de outra biblioteca da Kumi, o que deixa cada um usável sozinho.
+
+```mermaid
+flowchart TD
+  core["kumi-core"]
+  tenancy["kumi-tenancy"]
+  store["kumi-store"]
+  events["kumi-events"]
+  auth["kumi-auth"]
+  ratelimit["kumi-ratelimit"]
+  openapi["kumi-openapi"]
+  license["kumi-license"]
+  keys["kumi-keys"]
+  storage["kumi-storage"]
+  runtime["kumi-runtime"]
+  testkit["kumi-testkit"]
+
+  tenancy --> core
+  store --> core
+  store --> tenancy
+  events --> core
+  events --> store
+  events --> tenancy
+  auth --> core
+  auth --> tenancy
+  auth --> events
+  ratelimit --> core
+  ratelimit --> tenancy
+  openapi --> core
+  license --> core
+  license --> keys
+  testkit --> auth
+  testkit --> core
+  testkit --> tenancy
+```
+
+Uma seta aponta para quem a biblioteca importa. O `kumi-auth` depende do `kumi-events` porque os pacotes de rotação e de revogação consomem eventos do Kagi.
+
+## O caminho de uma requisição
+
+A mesma sequência vale em todo serviço. Cada passo é de uma biblioteca, e um serviço só liga as peças.
+
+```mermaid
+flowchart LR
+  req["Requisição HTTP"] --> a1["kumi-auth: token e DPoP"]
+  a1 --> a2["kumi-auth: escopo da rota"]
+  a2 --> t["kumi-tenancy: tenant admitido"]
+  t --> r["kumi-ratelimit: limite do plano"]
+  r --> h["Handler do serviço"]
+  h --> s["kumi-store: transação com RLS"]
+  s --> o["Outbox na mesma transação"]
+  o --> e["kumi-events: relay para o Kafka"]
+  h -. "erro" .-> c["kumi-core: problem+json"]
+```
+
+A ordem é fixa: token, escopo, tenant, rate limit. O rate limit só roda para requisição que já passou nos três primeiros. O tenant que o `kumi-store` usa na transação é o mesmo que o `kumi-tenancy` pôs no contexto, e ele vem só do claim `tid` do token verificado.
+
+## Módulos e versões
+
+- O módulo de cada biblioteca é `github.com/kumi-blocks/libs/<biblioteca>/go`.
+- O `kumi-keys` e o `kumi-storage` usam só a biblioteca padrão no módulo base. Cada SDK de nuvem fica num módulo à parte, para quem não usa aquela nuvem não carregar o SDK: `kumi-keys/go/awskms`, `kumi-storage/go/s3`, `kumi-storage/go/azblob` e `kumi-storage/go/gcs`.
+- A CLI `kumi-events/cmd/kumi-events` e a suíte `kumi-auth/conformance` também são módulos próprios.
+- Os casos de teste independentes de linguagem ficam como dados nas pastas `conformance/` do `kumi-auth`, `kumi-core`, `kumi-events`, `kumi-keys` e `kumi-tenancy`.
+- Dentro do repositório e nos serviços, um módulo acha o outro por `replace` para um checkout do `libs` ao lado. Uma quebra em uma biblioteca quebra todo serviço que a usa, e o CI de cada serviço faz esse checkout.
+
+## Regras que valem para todas
+
+- O tenant vem só do claim `tid` verificado, nunca de header, path ou corpo.
+- O `kumi-store` conta com o RLS do Postgres: o role da aplicação precisa ser `NOSUPERUSER` e sem `BYPASSRLS`.
+- Um código de erro `KUMI-NNNN` lançado nunca muda de número.
+- Nenhum serviço fala com a API de uma nuvem ou de um cofre fora de um adaptador. Trocar o provedor de chaves ou de storage é configuração.
+
+## Próximas páginas
+
+<CardGroup cols={2}>
+  <Card title="Autenticação nas APIs" href="/arquitetura/libs/conceitos/autenticacao-nas-apis">
+    Como o `kumi-auth` verifica o token e monta a política de escopos do OpenAPI.
+  </Card>
+  <Card title="Erros" href="/arquitetura/libs/conceitos/erros">
+    O catálogo `KUMI-*` e o problem+json de cada resposta de erro.
+  </Card>
+  <Card title="Isolamento por tenant" href="/arquitetura/libs/conceitos/isolamento-por-tenant">
+    O `kumi-tenancy`, o registro de tenants e o RLS nos produtos.
+  </Card>
+  <Card title="Armazenamento" href="/arquitetura/libs/fluxos/armazenamento">
+    O `kumi-storage` e como um serviço guarda e lê um arquivo por tenant.
+  </Card>
+</CardGroup>

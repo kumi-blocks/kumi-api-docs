@@ -1,0 +1,231 @@
+---
+title: "Login e SSO"
+description: "Como a pessoa chega ao login do tenant pelo console, entra com senha e segundo fator ou pelo SSO do tenant, e termina com um código que o console troca por tokens."
+---
+
+O Kagi não serve página de login. O console (Mado) mostra a tela e o BFF do console chama a API `/v1/sign-in/*` do Kagi. O login termina quando o Kagi entrega um código de autorização de uso único, que o BFF troca por tokens no endpoint de token do próprio Kagi.
+
+Essa é a decisão da [ADR 30](https://github.com/kumi-blocks/architecture/blob/develop/adr/30-login-no-console-pela-api-do-kagi.md), completada pelo SSO da [ADR 34](https://github.com/kumi-blocks/architecture/blob/develop/adr/34-login-no-console-pelo-sso-do-tenant.md). As páginas hospedadas da [ADR 19](https://github.com/kumi-blocks/architecture/blob/develop/adr/19-kagi-paginas-de-login-sem-o-casdoor.md) e o endereço por apelido da [ADR 28](https://github.com/kumi-blocks/architecture/blob/develop/adr/28-como-a-pessoa-chega-ao-login-do-tenant.md) não existem mais no código.
+
+## Como a pessoa chega ao login do tenant
+
+Há uma URL de console para todos os tenants. A pessoa não escolhe o tenant e não digita um identificador dele:
+
+1. Ela abre o console e digita o email.
+2. O Kagi descobre o tenant pelo email. Na senha, o email é único entre as pessoas de todos os tenants da instalação, comparado em minúsculas e sem espaços. No SSO, o que decide é o domínio do email, que um tenant precisa ter verificado.
+3. O tenant só aparece para o BFF depois que a pessoa passa pelos dois fatores: a resposta final traz o `client_id` do console daquele tenant, `<tenant_id>.console`.
+
+O email único é garantido no banco pela coluna `sign_in_email`, com índice único, na tabela `user` do motor. Se existir email repetido de antes do índice, o Kagi responde `sign_in_failed` para ele, grava `signin.ambiguous_email` na trilha de cada tenant envolvido e registra no log o hash do email.
+
+## Quem chama: o cliente `console`
+
+O BFF do console é o único que chama `/v1/sign-in/*`. Cada chamada leva o cabeçalho `Kumi-Client-Assertion`, um JWT assinado pelo console:
+
+| Regra | Valor |
+|---|---|
+| Chaves | As publicadas em `KAGI_CONSOLE_JWKS_URI`. Sem a variável, `/v1/sign-in/*` responde 404 |
+| `iss` e `sub` | `console` |
+| `aud` | O emissor do Kagi |
+| Vida máxima | `KAGI_SIGN_IN_ASSERTION_MAX_AGE`, 60 s por padrão |
+| `jti` | Obrigatório e de uso único (memória da réplica) |
+| `client_ip` | Obrigatório: o IP do navegador |
+| `user_agent` | O agente do navegador |
+| Teto de chamadas | `KAGI_SIGN_IN_CLIENT_RATE`, 50 por segundo por réplica |
+
+O Kagi lê o IP do navegador da claim `client_ip`, não de `X-Forwarded-For`, porque só quem tem a chave do console consegue assinar a claim. Esse IP alimenta os limites, a lista de IPs do tenant e a auditoria. O código está em `kagi/identity/httpapi` (`sign_in.go`) e `kagi/identity/adapters/directory` (`ConsoleClients`).
+
+## Rotas da API de login
+
+| Rota | Para quê |
+|---|---|
+| `POST /v1/sign-in/discover` | Diz como o email entra: senha, SSO do domínio, passkey (hoje sempre `false`), recuperação de senha |
+| `POST /v1/sign-in/password` | Confere a senha e abre o fluxo |
+| `POST /v1/sign-in/password-change` | Troca a senha temporária ou vencida |
+| `POST /v1/sign-in/mfa/setup` e `POST /v1/sign-in/mfa/confirm` | Cadastra o TOTP e termina o login |
+| `POST /v1/sign-in/mfa/verify` | Confere o TOTP ou um código de recuperação e termina o login |
+| `POST /v1/sign-in/sso/start` e `POST /v1/sign-in/sso/finish` | As duas pontas do SSO |
+| `POST /v1/sign-in/password-reset` e `.../confirm` | Recuperação de senha por link |
+
+## Login com senha
+
+```mermaid
+sequenceDiagram
+    participant B as Navegador
+    participant M as BFF do console
+    participant K as Kagi
+    participant DB as Postgres
+
+    B->>M: abre o console e digita o email
+    M->>K: POST /v1/sign-in/discover
+    K-->>M: password true, sso null ou provedor
+    B->>M: envia a senha
+    M->>K: POST /v1/sign-in/password com PKCE, nonce e dpop_jkt
+    K->>DB: confere limites e a senha da pessoa
+    K->>K: confere tenant ativo e lista de IPs
+    K-->>M: next mfa, mfa_setup ou password_change, com flow_token
+    opt next igual a password_change
+        M->>K: POST /v1/sign-in/password-change
+        K-->>M: next mfa ou mfa_setup
+    end
+    alt next igual a mfa_setup
+        M->>K: POST /v1/sign-in/mfa/setup
+        K-->>M: secret e otpauth_url
+        M->>K: POST /v1/sign-in/mfa/confirm com o passcode
+        K-->>M: code, client_id e recovery_codes
+    else next igual a mfa
+        M->>K: POST /v1/sign-in/mfa/verify
+        K-->>M: code e client_id
+    end
+    M->>K: POST /api/login/oauth/access_token com o code
+    K-->>M: access token, id token e refresh token
+```
+
+O que o Kagi faz em cada passo (`kagi/identity/command/sign_in.go`):
+
+- **Descoberta.** Responde igual para qualquer email, existente ou não. Conta contra o limite de descoberta do IP (30 por minuto). Se a consulta do domínio falhar, responde sem SSO (falha aberta). Quando o tenant exige SSO, a resposta traz `password: false`.
+- **Senha.** Uma senha errada, um email desconhecido, repetido ou de pessoa desativada dão a mesma resposta, `sign_in_failed`, e gastam o mesmo tempo de uma verificação de hash. Senha temporária vencida (`temporary_password_expired`) e tenant indisponível (`tenant_unavailable`) só são ditos depois da senha certa. O tenant precisa estar provisionado e ativo. A lista de IPs do console do tenant vale aqui (`ip_not_allowed`).
+- **Ordem depois da senha.** Primeiro a troca da senha temporária, depois o cadastro do segundo fator, depois a verificação. Quem soube a senha temporária perde essa senha antes de cadastrar o próprio autenticador.
+- **Fluxo.** O estado entre os passos fica na tabela `sign_in_flows`, com o hash SHA-256 do `flow_token`. Vale `KAGI_SIGN_IN_FLOW_TTL` (5 min) desde a senha, sem renovação. O `flow_token` nunca sai do BFF.
+- **Código.** Vale `KAGI_SIGN_IN_CODE_TTL` (60 s) e uma vez. É emitido para o app `<tenant_id>.console`, com o `redirect_uri` fixo do app, `scope` `openid profile`, o `nonce` e o `code_challenge` do BFF e o `amr` do fluxo. Sem `dpop_jkt` o código não é emitido.
+
+### Estados do fluxo
+
+```mermaid
+stateDiagram-v2
+    [*] --> password_change: senha certa e troca obrigatória
+    [*] --> mfa: senha certa e TOTP cadastrado
+    [*] --> mfa_setup: senha certa e sem TOTP
+    [*] --> sso: sso/start
+    [*] --> done: senha certa e tenant sem segundo fator
+    password_change --> mfa
+    password_change --> mfa_setup
+    password_change --> done
+    sso --> mfa: sso/finish
+    sso --> mfa_setup: sso/finish
+    sso --> done: sso/finish
+    mfa --> done: código certo
+    mfa_setup --> done: passcode certo
+    done --> [*]
+```
+
+`done` não é uma etapa que o BFF chama: é o `next` da resposta que já traz o código. Isso acontece quando o tenant desligou o segundo fator (`PUT /v1/mfa-policy` com `mfa` igual a `optional`). Nesse caso o `amr` do token tem só o primeiro fator. O acesso de emergência de um tenant que exige SSO sempre prova o segundo fator.
+
+## SSO do tenant
+
+O SSO é o login pelo provedor de identidade do próprio tenant. O Kagi suporta três tipos de provedor (`GET /v1/identity-provider-types`): `oidc`, `google` e `microsoft` (Entra ID).
+
+### Preparação feita pelo admin do tenant
+
+```mermaid
+flowchart LR
+    A["Cria o provedor: POST /v1/identity-providers"] --> B["Reivindica o domínio: POST /v1/identity-domains"]
+    B --> C["Publica o TXT no DNS"]
+    C --> D["Verifica: POST /v1/identity-domains/domain/verify"]
+    D --> E["Pessoas do domínio já veem o SSO no discover"]
+```
+
+- **Provedor.** Ao criar, o Kagi anexa o provedor ao app de console do tenant, que oferece um só. No tipo `oidc`, o admin informa o emissor e o Kagi lê o documento de descoberta, recusando emissor que não responde. A resposta do provedor traz a URL de retorno para o admin cadastrar no provedor dele, e ela é sempre a origem de `KAGI_CONSOLE_URL` mais `/bff/sso/callback`.
+- **Domínio.** O domínio é reivindicado e fica `pending` até o Kagi achar, em `_kumi-challenge.<domínio>`, o TXT `kumi-verify=<token>`. Vários tenants podem reivindicar o mesmo domínio, e o primeiro a verificar fica com ele. Domínios públicos de email (gmail.com e similares) e sufixos públicos são recusados. Um worker rechecka os domínios verificados e o domínio fica `lost` depois de 3 checagens seguidas com falha (`KAGI_DOMAIN_RECHECK_EVERY`, `KAGI_DOMAIN_RECHECK_AFTER`).
+- **Pessoa.** Ninguém é criado no primeiro login: a pessoa precisa existir antes, no tenant, com email em domínio verificado. `POST /v1/users` aceita `initial_credential` igual a `sso`, que cria a pessoa com uma senha aleatória que ninguém conhece.
+
+### Login pelo SSO
+
+```mermaid
+sequenceDiagram
+    participant B as Navegador
+    participant M as BFF do console
+    participant K as Kagi
+    participant I as Provedor do tenant
+
+    B->>M: digita o email
+    M->>K: POST /v1/sign-in/discover
+    K-->>M: sso com id e display_name
+    B->>M: clica em entrar com o provedor
+    M->>K: POST /v1/sign-in/sso/start com PKCE, nonce e dpop_jkt
+    K->>K: acha o provedor pelo domínio verificado do email
+    K-->>M: authorize_url, flow_token e state
+    M-->>B: navega para authorize_url
+    B->>I: autentica no provedor
+    I-->>B: volta para o console em bff/sso/callback com state e code
+    B->>M: GET bff/sso/callback
+    M->>K: POST /v1/sign-in/sso/finish com flow_token, state e code
+    K->>I: troca o code com client secret e verificador PKCE
+    I-->>K: id token
+    K->>K: confere o token, acha a pessoa, confere tenant e lista de IPs
+    K-->>M: next mfa, mfa_setup ou done
+    M->>K: passos do segundo fator, como no login com senha
+    K-->>M: code e client_id
+    M->>K: POST /api/login/oauth/access_token
+    K-->>M: tokens
+```
+
+O que o Kagi garante no SSO (`kagi/identity/command/sso.go`, `kagi/identity/adapters/directory/sso.go`, `kagi/identity/domain/sso.go`):
+
+- **O provedor vem do domínio, não do chamador.** Em `sso/start` o Kagi acha de novo o provedor do domínio verificado do email. Um domínio sem SSO responde `sso_unavailable`, igual para qualquer email.
+- **Fluxo.** A requisição ao provedor usa `state`, `nonce` e verificador PKCE S256 gerados pelo Kagi. O verificador fica na tabela `sign_in_flows` cifrado pela porta de chaves. O `state` é consumido uma vez em `sso/finish`.
+- **Token do provedor.** O Kagi troca o código com o client secret, que só o motor guarda, e confere o id token: chaves do emissor, `iss`, `aud`, `nonce`, o `hd` do Google e o diretório da Microsoft.
+- **Quem é a pessoa.**
+  - Se o `sub` do provedor já está vinculado (tabela `federated_identities`, sob RLS), a pessoa é a vinculada. No Microsoft o `sub` é o `oid` do diretório.
+  - No primeiro login, o Kagi acha a pessoa pelo email confirmado pelo provedor, só dentro do tenant do provedor, e grava o vínculo. A confirmação depende do tipo: Google exige `email_verified` e o `hd` igual ao domínio do email, Microsoft exige o diretório e o domínio do `preferred_username`, `oidc` exige `email_verified`. O domínio do email precisa estar verificado pelo tenant.
+  - Mudança de email no provedor de uma pessoa já vinculada só vai para a trilha. O Kagi nunca altera o email dela sozinho.
+- **Recusas.** Qualquer recusa do provedor ou da pessoa responde `sign_in_failed` ao navegador. O motivo fica na trilha do tenant (`idp_error`, `idp_token_invalid`, `sso_email_unverified`, `sso_domain_unverified`, `sso_no_person`, `sso_link_conflict`, `sso_person_disabled`). Uma falha em `sso/finish` conta contra o IP no limite de tentativas. Tenant indisponível e IP fora da lista são ditos como na senha.
+- **Segundo fator.** Depois do SSO valem as mesmas regras: lista de IPs e a política de segundo fator do tenant. O primeiro fator no `amr` é `fed`, e o TOTP do Kagi fecha o segundo. O `amr` do provedor não conta como `mfa`.
+
+### Tenant que exige SSO
+
+A política de SSO do tenant (`PUT /v1/sign-in-policy`) tem `sso` igual a `optional` ou `required`, e a marca de emergência de cada pessoa vai em `PUT /v1/users/{user_id}/break-glass`. Em `required`:
+
+- O Kagi só aceita se o console tem provedor, o tenant tem domínio verificado e há pelo menos uma pessoa ativa com `tenant-admin`, o segundo fator e a marca de acesso de emergência (`break-glass`).
+- A senha de toda pessoa sem a marca de emergência é invalidada, uma entrada de auditoria por pessoa.
+- Em `sign-in/password`, quem não tem a marca recebe `sign_in_failed`. Quem tem entra por senha, sempre com segundo fator, e a entrada é auditada como `signin.break_glass`.
+- O Kagi recusa tirar a marca ou desativar a última pessoa de emergência.
+
+## Limites e bloqueio
+
+| Chave | Limite padrão | Variável |
+|---|---|---|
+| IP do navegador | 20 tentativas por 5 min | `KAGI_SIGN_IN_IP_ATTEMPTS`, `KAGI_SIGN_IN_IP_WINDOW` |
+| Email, existente ou não | 5 falhas por 15 min, depois `sign_in_locked` | `KAGI_SIGN_IN_EMAIL_FAILURES`, `KAGI_SIGN_IN_EMAIL_WINDOW` |
+| Fluxo, códigos de segundo fator | 5 errados encerram o fluxo | `KAGI_SIGN_IN_FLOW_MFA_ATTEMPTS` |
+| Descoberta e `sso/start`, por IP | 30 por minuto | `KAGI_SIGN_IN_DISCOVER_ATTEMPTS`, `KAGI_SIGN_IN_DISCOVER_WINDOW` |
+| Cliente `console` inteiro | 50 por segundo por réplica | `KAGI_SIGN_IN_CLIENT_RATE` |
+
+As tentativas ficam em `sign_in_attempts`, contadas pelo hash da chave, e valem igual entre réplicas. O bloqueio por email vale também para email que não existe, para não virar teste de existência. Um worker apaga os fluxos vencidos e as tentativas fora de janela.
+
+## Troca do código por tokens
+
+O BFF troca o código em `/api/login/oauth/access_token` com:
+
+- `grant_type` igual a `authorization_code`, o `code` e o `code_verifier` do PKCE;
+- o `client_id` do app `<tenant_id>.console` e um `client_assertion` `private_key_jwt` assinado pelas chaves de `KAGI_CONSOLE_JWKS_URI`;
+- uma prova DPoP da chave da sessão. O código foi emitido ligado ao thumbprint dessa chave (`dpop_jkt`). Uma prova de outra chave, ou nenhuma, responde `invalid_dpop_proof` antes de o código ser gasto.
+
+Dali em diante o refresh e a revogação seguem o mesmo endpoint, e o console não mantém sessão no Kagi: sair é revogar o refresh token. Detalhes em [tokens](/arquitetura/kagi/conceitos/tokens).
+
+## Recuperação de senha
+
+`POST /v1/sign-in/password-reset` responde sempre `202`, com o email existente ou não. Só envia o link à pessoa ativa, em tenant ativo, quando a recuperação do tenant está ligada e o ambiente tem email (`KAGI_PASSWORD_RESET_EMAIL` igual a `env` ou `platform`). O link abre a página `/reset-password` do console e vale uma vez, por `KAGI_PASSWORD_RESET_TTL` (30 min). Cada email recebe no máximo 3 links por hora. Em `.../confirm` a senha nova passa pela política do tenant, os tokens da pessoa são expirados e a contagem de senhas erradas recomeça.
+
+## Auditoria
+
+O Kagi grava a entrada no tenant da pessoa, com o IP e o agente do navegador e o cliente `console`: `signin.succeeded` (com o `amr`), `signin.failed`, `signin.locked`, `signin.ambiguous_email`, `signin.password_changed`, `signin.mfa_enrolled`, `signin.break_glass`, `user.sso_linked` e `user.sso_email_changed`. Uma falha de email que não resolve para nenhum tenant só vai para o log, com o hash do email.
+
+## Onde está no código
+
+| Peça | Caminho |
+|---|---|
+| Rotas e autenticação do cliente | `kagi/identity/httpapi` |
+| Casos de uso de login e SSO | `kagi/identity/command` (`sign_in.go`, `sso.go`, `sso_policy.go`, `password_reset.go`) |
+| Domínio do fluxo | `kagi/identity/domain` (`sign_in.go`, `sso.go`, `tenant_domain.go`) |
+| Senha, TOTP, código e SSO sobre o motor | `kagi/identity/adapters/directory` e `object` (`kumi_console_signin.go`) |
+| Tabelas | `kagi/migrations/identity` (`sign_in_flows`, `sign_in_attempts`, `password_resets`, `tenant_domains`, `federated_identities`) |
+
+<Warning>
+Os códigos de erro do login são deliberadamente pouco informativos. Não construa cliente que dependa de distinguir senha errada de email desconhecido: o Kagi responde `sign_in_failed` nos dois casos.
+</Warning>
+
+## Veja também
+
+- [Visão geral do Kagi](/arquitetura/kagi/visao-geral)
+- [Tokens](/arquitetura/kagi/conceitos/tokens)
+- [Escopos e perfis](/arquitetura/kagi/conceitos/escopos-e-perfis)

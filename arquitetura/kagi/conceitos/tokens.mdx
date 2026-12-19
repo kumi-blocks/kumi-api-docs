@@ -1,0 +1,227 @@
+---
+title: "Tokens"
+description: "O access token do Kagi: o que ele carrega, a audiência por recurso, a rotação das chaves, o DPoP, o segundo fator e como a pessoa aparece no token."
+---
+
+O Kagi emite os tokens que todo produto da Kumi aceita. Esta página descreve o que o código faz hoje. A regra do token está em `kumi/claims.go` e `kumi/assurance.go`, aplicada na emissão por `object/token_jwt.go` e `object/token_oauth.go`.
+
+Os ADRs de referência são o [03](https://github.com/kumi-blocks/architecture/blob/develop/adr/03-seguranca-do-token.md), o [16](https://github.com/kumi-blocks/architecture/blob/develop/adr/16-seguranca-do-token-rotacao-audiencia-dpop-mfa.md) e o [27](https://github.com/kumi-blocks/architecture/blob/develop/adr/27-quem-e-a-pessoa-no-token-e-na-trilha.md).
+
+## Como o token é emitido
+
+```mermaid
+flowchart LR
+    req["Pedido ao endpoint de token"] --> g{"Grant permitido?"}
+    g -->|nao| e1["unsupported_grant_type"]
+    g -->|sim| org{"App e organização ativos?"}
+    org -->|nao| e2["invalid_client"]
+    org -->|sim| res{"resource válido?"}
+    res -->|nao| e3["invalid_target"]
+    res -->|sim| claims["Monta as claims: pessoa ou app"]
+    claims --> rule["ApplyTokenRule: tid, TTL, scope, aud"]
+    rule --> chk["Confere dinheiro e DPoP"]
+    chk -->|recusa| e4["invalid_request"]
+    chk -->|ok| sign["Assina ES256 pela porta de chaves"]
+    sign --> out["access token, id token e refresh token"]
+```
+
+Três grants emitem token, e só eles: `authorization_code` com PKCE, `refresh_token` e `client_credentials`. Os outros (`password`, implícito, `device_code`, `jwt-bearer`, troca de token) respondem `unsupported_grant_type`. O endpoint é `/api/login/oauth/access_token`.
+
+As recusas das regras da Kumi acontecem antes de o token ser gravado e, no refresh, antes de o refresh token girar. Uma recusa não gasta o grant da pessoa.
+
+## O access token
+
+É um JWT assinado com ES256, com `typ` `at+jwt` (RFC 9068) no cabeçalho. O id token e o refresh token são JWTs separados, com `typ` `JWT` e uma claim `tokenType` própria, para que nenhum deles passe por access token.
+
+| Claim | Valor |
+|---|---|
+| `iss` | O emissor do Kagi (`AUTH_ISSUER`) |
+| `sub` | Pessoa: o id da pessoa. App: o `client_id` do app |
+| `tid` | O tenant: o nome da organização do app que pediu o token. Precisa ser um UUID, senão a emissão falha |
+| `aud` | A audiência dos produtos (veja a próxima seção) |
+| `scope` | Os escopos concedidos, separados por espaço |
+| `client_id` | O app que pediu o token |
+| `exp`, `nbf`, `iat`, `jti` | `exp` no máximo 300 s depois de `iat` |
+| `amr` | Só em token de pessoa: como ela se autenticou |
+| `kumi_mfa` | Só em token de pessoa: `required` ou `optional`, a política de segundo fator do tenant |
+| `cnf` | `jkt` da chave DPoP, quando o token é ligado a uma chave |
+| `name` | O nome de exibição, nos tokens do console e nos apps M2M |
+
+Pontos que valem em qualquer token:
+
+- **TTL máximo de 5 minutos.** `kumi.CapAccessTokenHours` limita o tempo de vida configurado no app, e `ApplyTokenRule` corta o `exp` mesmo assim. Um acesso revogado ou uma decisão antiga vive no máximo isso sem o evento de revogação.
+- **O que a pessoa recebe vem do banco, não do pedido.** O `scope` é a interseção entre os escopos pedidos e os escopos concedidos. Para uma pessoa, são os escopos efetivos calculados dos profiles e dos escopos soltos (veja [escopos e perfis](/arquitetura/kagi/conceitos/escopos-e-perfis)). Para um app, são os escopos do app. Escopo pedido que a pessoa não tem não entra. Se o pedido não nomeia escopo de produto (um escopo com `:`), valem todos os concedidos.
+- **A claim interna `kumi_scopes` é removida antes de assinar.** O produto lê só `scope`.
+- **Pedido para tenant desativado é recusado.** App ou organização com login desativado responde `invalid_client` em todo grant. É assim que suspender um tenant corta a emissão.
+
+### Quem verifica
+
+Os produtos verificam com a `kumi-auth`: assinatura pelo JWKS do Kagi (`/.well-known/access-token-jwks`), `iss`, `aud`, `exp` com folga (`AUTH_LEEWAY`, 30 s por padrão), `tid` e o `scope` exigido pela rota. Um token cuja revogação chegou pelo tópico `kagi.access.v1` também é recusado. O próprio Kagi verifica os tokens da `/v1` do mesmo jeito, com a audiência `kagi`.
+
+## Audiência
+
+O `aud` diz a que produto o token serve. A audiência vem do prefixo do escopo, pela tabela `KUMI_SCOPE_AUDIENCES`, que por padrão é:
+
+| Prefixo | Audiência |
+|---|---|
+| `kura` | `kura` |
+| `nagare` | `nagare` |
+| `kanri` | `kanri` |
+| `kagi` | `kagi` |
+| `kiroku` | `kiroku` |
+
+**Sem `resource`**, o `aud` é a lista de audiências dos escopos concedidos. Um app com `kura:*` e `nagare:*` recebe um token com as duas audiências.
+
+**Com `resource`** (RFC 8707), o identificador tem a forma `urn:kumi:<audiência>`, por exemplo `urn:kumi:kura`. O token sai com essa única audiência e só com os escopos do produto. Respondem `invalid_target`:
+
+- um recurso que não é `urn:kumi:` seguido de uma audiência conhecida;
+- um recurso para o qual o cliente não tem nenhum escopo.
+
+**No refresh**, o `resource` segue a regra:
+
+| Concessão original | `resource` no refresh |
+|---|---|
+| Sem recurso | Pode pedir um recurso. Só aquele access token fica restrito, e a família do refresh continua sem recurso. É por isso que o BFF do console pede um token por produto com o mesmo refresh token |
+| Com recurso | Precisa ser o mesmo, senão `invalid_grant` |
+
+## Refresh token e sessão do console
+
+O app `<tenant_id>.console` tem grants `authorization_code` e `refresh_token`, e o refresh token vale 8 horas. O refresh token **gira** a cada uso: o Kagi emite um novo e apaga o anterior, porque a opção `DisableRefreshRotation` do motor não é ligada em nenhum app.
+
+O refresh recusa:
+
+- app ou organização desativados, e pessoa desativada ou fora do app;
+- refresh token de outro app;
+- escopo maior que o da concessão original;
+- IP fora da lista do console do tenant (o BFF informa o IP do navegador);
+- token ligado a DPoP sem prova, ou com prova de outra chave.
+
+O escopo é recalculado do banco a cada refresh. Tirar um escopo de um profile vale, para as pessoas que o têm, no próximo refresh, em até 5 minutos.
+
+Não existe sessão do Kagi no navegador. Sair é revogar o refresh token em `/api/login/oauth/revoke`, e os access tokens por produto vencem sozinhos.
+
+## Revogação
+
+Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. Os produtos o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
+
+## Rotação das chaves
+
+Os tokens são assinados com chaves que ficam na porta de chaves (`kumi-keys`: local, Vault ou KMS), nunca no banco. O motor só guarda a referência do `kid`.
+
+Há dois anéis, que precisam ser diferentes (`KEYS_SIGNING_RING` e `KEYS_ID_TOKEN_RING`):
+
+| Anel | Assina | Quem decide qual chave assina |
+|---|---|---|
+| Access token | Os access tokens (e os refresh tokens) | Um cert do motor (`KAGI_KEYS_CERT`, padrão `cert-kumi`), movido pelo worker `rotation` |
+| Id token | Só os id tokens | Sem estado: pela data de criação das versões |
+
+O JWKS dos produtos (`/.well-known/access-token-jwks`) só tem as chaves do anel do access token. O JWKS da descoberta do OIDC (`/.well-known/jwks`) traz as chaves dos dois anéis.
+
+### Rotação do anel do access token
+
+O worker `rotation` (a cada `KAGI_KEYS_RECONCILE_EVERY`, 1 min) dá no máximo um passo por vez, sob um lock no anel, e funciona de qualquer réplica:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Assinando: cert criado com a versão mais nova
+    Assinando --> PrePublicada: nova versão no anel e a anterior já aposentou
+    PrePublicada --> Assinando: passou o atraso de ativação e a nova assina
+```
+
+Em `PrePublicada`, o JWKS tem a chave que assina e a pré-publicada, e o evento `kagi.key.rotated.v1` já saiu.
+
+1. **Nova versão.** Com `KAGI_KEYS_ROTATION_INTERVAL` definido, o worker pede uma versão nova à porta depois desse intervalo da ativação da atual. Sem o intervalo, nunca pede. `POST /v1/keys/rotate` (escopo `kagi:keys:write`, só no tenant da plataforma) pede uma versão agora. Com o provedor local, a porta não rotaciona: o operador adiciona o próximo arquivo de chave e o worker o encontra. `POST /v1/keys/rotate` responde 409 nesse caso.
+2. **Pré-publicação.** A versão nova entra no JWKS como chave anterior, grava a data e publica `kagi.key.rotated.v1` em `kagi.key.v1`. Ela só espera a vez depois que a chave que parou de assinar aposentou, `KAGI_KEYS_RETIRE_AFTER` (10 min) depois da ativação da atual.
+3. **Ativação.** Passado `KAGI_KEYS_ACTIVATION_DELAY` (15 min) desde a pré-publicação, o cert troca: a versão nova assina e a antiga continua publicada.
+
+Os prazos têm um motivo. A ativação espera mais que o cache de JWKS dos produtos (`AUTH_JWKS_REFRESH_EVERY`, 10 min), para que toda réplica já conheça a chave antes de ela assinar. A aposentadoria espera o TTL de 5 minutos mais a folga do produto, e a configuração é recusada se `KAGI_KEYS_RETIRE_AFTER` for menor que isso. Um produto que vê um `kid` desconhecido busca o JWKS de novo, no máximo uma vez a cada 30 s, e o evento `kagi.key.rotated.v1` faz o `Refresh` do cache.
+
+Cada passo vai para a auditoria do tenant da plataforma (`signing_key.prepublished` e `signing_key.activated`). `GET /v1/keys` (`kagi:keys:read`) lista as chaves.
+
+### Rotação do anel do id token
+
+Não tem estado. O Kagi assina com a versão mais nova criada há mais de `KAGI_KEYS_ACTIVATION_DELAY`, ou com a mais antiga quando todas são mais novas. O JWKS publica a que assina, as mais novas (pendentes) e a imediatamente anterior. O mesmo worker pede versão nova a esse anel, no mesmo intervalo.
+
+## DPoP
+
+O DPoP (RFC 9449) amarra o token à chave de quem o pediu, para que um token roubado não sirva em outro cliente. O Kagi só aceita ES256 na prova.
+
+### Na emissão
+
+- A prova (`DPoP` no cabeçalho) é conferida antes do grant, com o método, o `htu` do endpoint de token e a janela de `iat`. Uma prova inválida responde `invalid_dpop_proof` sem gastar o código de autorização.
+- Com prova, o access token sai com `cnf.jkt` (o thumbprint RFC 7638 da chave) e `token_type` `DPoP`. No `authorization_code`, o token nasce no authorize e é ligado à chave na troca do código. No `client_credentials`, nasce ligado.
+- No console, o código de autorização já nasce amarrado à chave: o login leva `dpop_jkt` e a troca exige uma prova dessa mesma chave (veja [login e SSO](/arquitetura/kagi/fluxos/login-e-sso)).
+- O refresh de um token ligado exige prova da mesma chave.
+- **Escopo de dinheiro exige token ligado.** Se o access token final tem um escopo de dinheiro e não tem `cnf.jkt`, a emissão é recusada com `invalid_request` (`ErrUnboundMoney`). A checagem roda depois da ligação, no token que sai, então cobre os três grants.
+
+### No produto
+
+A `kumi-auth` faz a segunda trava, independente da do emissor:
+
+- token com `cnf.jkt` exige o esquema `DPoP` e uma prova no cabeçalho; com `Bearer`, 401. Token sem `cnf` com o esquema `DPoP` também é 401;
+- a prova precisa ter `typ` `dpop+jwt`, ES256, o thumbprint igual ao `cnf.jkt`, `htm` igual ao método, `htu` com o caminho da requisição (a origem vem de `AUTH_DPOP_ORIGINS`), `ath` igual ao hash do token, `iat` dentro de `AUTH_DPOP_WINDOW` (60 s por padrão) e `jti`;
+- o `jti` repetido por `(jkt, jti)` é recusado, com memória por réplica;
+- rota cuja permissão está na lista de dinheiro exige token ligado: sem `cnf`, 401 com `WWW-Authenticate: DPoP error="invalid_token"`.
+
+A lista de dinheiro é única, na `kumi-auth` (`MoneyPermissions`): `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`. O Kagi lê a mesma lista para recusar a emissão, e o catálogo de escopos marca esses mesmos três com `money`.
+
+## Segundo fator (MFA)
+
+O Kagi grava `amr` (RFC 8176) em todo token de pessoa. Token de app não tem `amr`.
+
+| `amr` | Quando |
+|---|---|
+| `["pwd"]` | Senha, sem segundo fator verificado neste login |
+| `["pwd", "otp", "mfa"]` | Senha e TOTP ou código de recuperação verificados neste login |
+| `["fed"]` e `["fed", "otp", "mfa"]` | O mesmo, com o primeiro fator pelo SSO do tenant |
+
+O segundo fator do console é o TOTP do Kagi (método `app`), mesmo para quem entra pelo SSO: o `amr` do provedor do cliente não conta. O `amr` é gravado na emissão e sobrevive ao refresh. Não existe "lembrar MFA": todo login do console pede o fator, quando o tenant o exige.
+
+### Política do tenant
+
+A política do tenant (`GET` e `PUT /v1/mfa-policy`, escopo `kagi:policies:read` e `kagi:policies:write`) é `required` ou `optional`, e começa `required`. O Kagi a assina no token como `kumi_mfa`. Para o acesso de emergência de um tenant que exige SSO, o token sai `required` mesmo com a política `optional`. Desligar exige o segundo fator de quem desliga, e o tenant da plataforma não pode desligar.
+
+### O que o segundo fator libera
+
+- **Escopo de dinheiro.** Um token de pessoa sem `mfa` no `amr` sai sem os escopos de dinheiro, e o `scope` da resposta mostra o que foi concedido. A pessoa ainda entra e lê. Com `kumi_mfa` igual a `optional`, a emissão não corta.
+- **Produto.** Rota de dinheiro com token que tem `amr` sem `mfa` responde 401 com `WWW-Authenticate: DPoP error="insufficient_user_authentication"` (RFC 9470). Só a claim `kumi_mfa` igual a `optional` dispensa o `mfa`, nunca a ausência do `amr`.
+- **A própria `/v1` do Kagi.** Operações que mudam segurança e acesso em massa exigem de uma pessoa um token com `mfa` e respondem `mfa_required` (`KAGI-0012`, 403) sem ele: criar, mudar e apagar profile, a lista de IPs, a marca e o logo do tenant, os domínios do SSO, a política de SSO, a marca de emergência e a desvinculação de contas federadas. Não vale para app nem para tenant com a política `optional`. Desligar o próprio segundo fator do tenant (`PUT /v1/mfa-policy` com `optional`) exige um token de pessoa com `mfa` enquanto a política é `required`, e um app não consegue. Os escopos marcados `step_up` no catálogo também fazem o console pedir o fator antes de enviar a chamada.
+
+## Quem é a pessoa no token
+
+| Dado | Onde | Observação |
+|---|---|---|
+| Quem | `sub` | O id da pessoa, um UUID. Um app tem `sub` igual ao `client_id`, `<tenant_id>.<app_id>` |
+| De que tenant | `tid` | Sempre o tenant do app que emitiu o token |
+| Nome | `name` | O nome de exibição. Vem do atributo de token do app de console e, nos apps M2M, do nome do app. O console o lê do id token |
+| Email | Fora | O Kagi não coloca email no access token nem no id token do console |
+| Como entrou | `amr` | `pwd` ou `fed`, mais `otp` e `mfa` |
+
+O `name` existe para a trilha. A `kumi-auth` o expõe por `auth.ReadActorLabel`, e o Kagi o grava como `actor_label` nos fatos `kagi.audit.recorded.v1` que publica ao Kiroku. O label é o nome de exibição, nunca o email, e nunca vai em cabeçalho de evento nem em fato de domínio. O `sub` continua sendo o identificador do ator.
+
+## Descoberta e introspecção
+
+| Caminho | Para quê |
+|---|---|
+| `/.well-known/openid-configuration` e `/.well-known/oauth-authorization-server` | Descoberta |
+| `/.well-known/access-token-jwks` | Chaves do access token, as que os produtos usam |
+| `/.well-known/jwks` | O `jwks_uri` da descoberta: as chaves do access token e as do id token |
+| `/api/login/oauth/introspect` e `/api/login/oauth/revoke` | Introspecção e revogação |
+| `/api/userinfo` | Dados do usuário do token |
+
+## Onde está no código
+
+| Peça | Caminho |
+|---|---|
+| Regra do token, `amr`, audiência, dinheiro | `kumi` (`claims.go`, `assurance.go`) |
+| Montagem e assinatura | `object` (`token_jwt.go`, `kumi.go`, `kumi_assurance.go`) |
+| Endpoint de token, código e refresh | `object` (`token_oauth.go`, `token_oauth_util.go`) |
+| DPoP na emissão | `object` (`token_dpop.go`) |
+| Porta de chaves | `kumi` (`keys.go`) |
+| Rotação | `kagi/identity/command` (`rotation.go`, `keys.go`) |
+| Eventos | `kagi/identity/adapters/postgres` (`events.go`) |
+| DPoP e dinheiro nos produtos | `libs/kumi-auth` |
+
+<Note>
+O ADR 16 cita só `kura:transactions:write` e `kura:holds:write` como permissões de dinheiro. O código tem uma terceira, `kura:transactions:reverse`, e vale o código.
+</Note>

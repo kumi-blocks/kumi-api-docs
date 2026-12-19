@@ -1,0 +1,73 @@
+---
+title: "Implantação e BYOC"
+description: "Como um ambiente da Kumi sobe a partir dos charts e do GitOps, e o que muda quando roda na nuvem do cliente."
+---
+
+Um ambiente da Kumi é o mesmo conjunto de charts em qualquer lugar: o SaaS da Kumi, uma instalação dedicada ou a nuvem do cliente (BYOC, bring your own cloud). Muda só quem fornece quatro coisas: os segredos, o Postgres, o object storage e o destino da observabilidade. Os serviços não sabem onde estão.
+
+## Do repositório ao cluster
+
+O `kumi-helm` tem um chart por serviço e por peça de infra. O `kumi-gitops` guarda o estado desejado de cada ambiente: um app of apps do Argo CD, os values por ambiente e a ordem de sync. Um script instala o Argo CD e aplica o app of apps. Daí em diante, toda mudança entra por commit.
+
+```mermaid
+flowchart LR
+    helm["kumi-helm: charts"] --> argo["Argo CD"]
+    gitops["kumi-gitops: values e app of apps"] --> argo
+    ghcr["ghcr.io/kumi-blocks: imagens"] --> argo
+    argo --> cluster["Cluster do ambiente"]
+```
+
+O Argo CD sobe o ambiente em ondas. Cada onda espera a anterior ficar saudável:
+
+| Onda | O que sobe |
+|---|---|
+| -10 | operadores: CloudNativePG, Envoy Gateway, cert-manager |
+| -5 | `kumi-secrets`: os Secrets do ambiente |
+| 0 | `kumi-postgres`, Redpanda, `kumi-objectstore`, `kumi-gateway`, `kumi-lgtm`, OpenTelemetry Collector |
+| 5 | `kumi-provision`: roles, bancos, schemas e tópicos |
+| 10 a 40 | Kagi; Kanri; Kura, Nagare e Kiroku; Mado |
+
+A borda é o `kumi-gateway`, um Envoy Gateway com três hosts sob o domínio do ambiente: `auth` (Kagi), `console` (Mado) e `api` (os produtos, um prefixo por serviço, como `/kura`).
+
+## O que muda entre dev e BYOC
+
+| Peça | Dev e local | BYOC de produção | ADR |
+|---|---|---|---|
+| Segredos | o chart `kumi-secrets` gera no cluster as senhas, os anéis de chave e as cifras que faltam, e nunca reescreve uma chave que já existe | os mesmos nomes de Secret, preenchidos pelo External Secrets Operator a partir do gerenciador de segredos da nuvem do cliente | [35](https://github.com/kumi-blocks/architecture/blob/develop/adr/35-segredos-do-ambiente.md) |
+| Postgres | CloudNativePG, um `Cluster` declarativo no chart `kumi-postgres` | o Postgres gerenciado da nuvem do cliente; o CloudNativePG continua uma opção suportada | [36](https://github.com/kumi-blocks/architecture/blob/develop/adr/36-postgres-do-ambiente.md) |
+| Roles e bancos | o Job do `kumi-provision` | o mesmo Job, com um admin que só precisa de `CREATEROLE` e `CREATEDB` | [36](https://github.com/kumi-blocks/architecture/blob/develop/adr/36-postgres-do-ambiente.md) |
+| Object storage | `kumi-objectstore` (S3 compatível no cluster) | o storage gerenciado da nuvem do cliente (S3, Azure Blob ou GCS), com a identidade de workload dela | [33](https://github.com/kumi-blocks/architecture/blob/develop/adr/33-kumi-storage-object-storage-unificado.md) |
+| Observabilidade | o Collector envia ao `kumi-lgtm` (Grafana, Prometheus, Loki e Tempo num pod) | o Collector envia ao destino do cliente; o `kumi-lgtm` fica desligado | [37](https://github.com/kumi-blocks/architecture/blob/develop/adr/37-observabilidade-do-ambiente.md) |
+| Tenants | o Kanri publica o registro | sem plano de controle: o registro vem do `tenants.json` entregue com a licença | [09](https://github.com/kumi-blocks/architecture/blob/develop/adr/09-plano-de-controle.md), [22](https://github.com/kumi-blocks/architecture/blob/develop/adr/22-chave-da-licenca-e-pacote-do-byoc.md) |
+
+## Segredos
+
+Os charts só citam Secrets pelo nome. Cada serviço lê as senhas por `secretKeyRef`, os anéis de chave de um Secret montado e as variáveis por `envFromSecrets`. Por isso o mesmo chart serve aos dois mundos: no dev, um Job gera o que falta antes do sync; no BYOC, o cliente preenche os mesmos nomes a partir do gerenciador dele, e a chave de cifra fica no KMS, fora do cluster.
+
+```mermaid
+flowchart TB
+    subgraph dev["Dev e local"]
+        job["Job do kumi-secrets"] -->|"cria só o que falta"| s1["Secrets do ambiente"]
+    end
+    subgraph byoc["BYOC"]
+        sm["Gerenciador de segredos da nuvem"] --> eso["External Secrets Operator"] --> s2["Secrets do ambiente, mesmos nomes"]
+    end
+    s1 --> svc["Serviços"]
+    s2 --> svc
+```
+
+## Postgres
+
+Os serviços falam com o Postgres com `sslmode=require` e um role por função: `<produto>_owner` para as migrações, `<produto>_app` para a API e, onde há, `<produto>_jobs` para os workers. O Job do `kumi-provision` cria cada role sem `SUPERUSER` nem `BYPASSRLS`, aplica a senha do Secret do serviço, cria o banco com o dono e tira tudo do `PUBLIC`. Tudo dentro dos schemas é das migrações de cada serviço. Como os roles não ignoram RLS, o isolamento por tenant vale também para o próprio serviço.
+
+## Observabilidade
+
+Os serviços só conhecem o OpenTelemetry Collector, por OTLP. Trocar o destino é mudar a config do Collector, nunca os serviços. O Collector tem também o pipeline da trilha de acesso: os registros marcados `kumi.audit=access` vão para o tópico `kumi.access.v1`, que o [Kiroku](/arquitetura/kiroku/visao-geral) lê.
+
+## Licença
+
+Kura e Nagare só sobem com uma licença válida. Ela é um arquivo assinado pela Kumi, entregue num Secret, e verificado sem rede contra as chaves públicas que o binário embute. No BYOC, o pacote traz a licença e o `tenants.json` do tenant do cliente, e uma renovação mantém o mesmo `tid`, para os dados continuarem visíveis pelo RLS ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).
+
+## Subir e derrubar
+
+Um ambiente sobe de um cluster vazio e um kubeconfig: o `bootstrap/up.sh` do `kumi-gitops` instala o Argo CD, aplica o app of apps e espera todos os apps ficarem saudáveis. Derrubar apaga os apps, os namespaces e o Argo CD; subir de novo gera segredos novos e um banco vazio no dev. No BYOC, o Postgres gerenciado, os segredos e o storage vivem fora do cluster e sobrevivem a ele.

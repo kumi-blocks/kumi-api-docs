@@ -1,0 +1,150 @@
+---
+title: "Idempotência, paginação e leitura depois da escrita"
+description: "Como o Kura torna uma escrita repetível com Idempotency-Key, como o cursor das listas funciona e como ler o que acabou de escrever com min_version."
+---
+
+Três regras de contrato que um cliente do Kura precisa conhecer, e o que o código faz por trás de cada uma: repetir uma escrita sem lançar duas vezes, percorrer uma lista por cursor e ler um dado que a projeção ainda pode não ter alcançado.
+
+## Idempotência
+
+Uma chamada de escrita pode falhar no meio do caminho sem que o cliente saiba se o lançamento entrou. Com `Idempotency-Key`, repetir a mesma chamada executa a operação uma vez só.
+
+### Onde a chave vale
+
+| Operação | `Idempotency-Key` |
+|---|---|
+| Lançar (`POST /kura/v1/transactions`), estornar, criar, capturar e cancelar hold, agendar transação | Obrigatório. Sem ele, `400` `KUMI-0007`, antes de o corpo ser lido |
+| Cancelar um agendamento | Opcional. Sem chave, o segundo cancel recebe `409` `KURA-0024` |
+| Criar ledger, ativo, conta, titular, rota, pacote de tarifas, e os `PATCH` e `PUT` desses | O header é aceito mas não é usado. A unicidade (`alias`, `external_id`, nome do ledger) é que barra a repetição, com `409` `KUMI-0006` |
+| Leituras (`GET`) | Não usam |
+
+A chave é um texto de 1 a 255 caracteres. A recomendação do contrato é um UUIDv7 gerado pelo cliente, guardado junto da operação antes de chamar.
+
+### Como o Kura decide
+
+A chave vale por **tenant**, **operação** e **chave**. A operação é o método com o caminho de modelo (`POST /v1/holds/{hold_id}/commit`, por exemplo), então a mesma chave em duas rotas diferentes são duas chaves.
+
+O hash do pedido é um SHA-256 do pedido já interpretado (o corpo mais o id do caminho, quando há), com um prefixo de versão por operação. A formatação do JSON não conta, e um campo omitido que tem padrão (`balance_key`, por exemplo) dá o mesmo hash que o padrão escrito.
+
+```mermaid
+flowchart TD
+  A["Pedido com Idempotency-Key"] --> B{"Trava da chave livre?"}
+  B -- "não, outro pedido em andamento" --> X["409 KUMI-0009"]
+  B -- "sim" --> C{"Resposta guardada e dentro do prazo?"}
+  C -- "sim" --> D{"Mesmo hash?"}
+  D -- "não" --> Y["422 KUMI-0008"]
+  D -- "sim" --> R["Devolve o status e o corpo guardados com Idempotent-Replayed true"]
+  C -- "não" --> E["Executa dentro de um savepoint"]
+  E --> F{"Resultado"}
+  F -- "sucesso" --> G["Guarda a resposta e confirma"]
+  F -- "erro 4xx de negócio" --> H["Desfaz o savepoint, guarda o erro e confirma"]
+  F -- "5xx, ou KUMI-0006" --> I["Desfaz tudo e não guarda nada"]
+```
+
+Os passos, em `internal/ledger/command/idempotency.go` e `internal/ledger/adapters/postgres/idempotency.go`:
+
+1. Tudo acontece na transação de banco da operação. A chave é reivindicada com `pg_try_advisory_xact_lock`, uma trava por (tenant, operação, chave) que vale até o fim da transação. Se outra requisição com a mesma chave está em andamento, a trava falha e a resposta é `409` `KUMI-0009`, na hora. O cliente deve esperar e repetir.
+2. Com a trava, o Kura lê a linha de `idempotency_keys` (só vale se tem resposta e `expires_at` ainda não passou). Se existe e o hash é outro, é `422` `KUMI-0008`: um erro do cliente, porque uma chave nunca serve para duas operações. Se o hash é o mesmo, devolve o status e o corpo da primeira vez, com `Idempotent-Replayed: true`. Nada é lançado de novo.
+3. Se não há resposta guardada, a operação roda **dentro de um savepoint**. O resultado e a gravação da resposta ficam na mesma transação da mudança, então ou tudo vale ou nada vale.
+
+O que é guardado:
+
+| Resultado da primeira execução | O que acontece | Repetir com a mesma chave |
+|---|---|---|
+| Sucesso (`2xx`) | Guarda o status e o corpo | Devolve a mesma resposta |
+| Erro de negócio `4xx` (`KURA-*`, `KUMI-0001`, `KUMI-0005`...) | Desfaz o savepoint (nada é lançado), guarda o erro e confirma | Devolve o mesmo erro, com `Idempotent-Replayed: true` |
+| `KUMI-0009` ou `KUMI-0006` | Desfaz tudo e não guarda | Executa de novo |
+| `5xx` ou erro de infraestrutura | Desfaz tudo e não guarda | Executa de novo |
+
+Só o que a operação recusa chega a ser guardado. Um corpo que o schema ou o `buildPosting` recusam (`KUMI-0001`, `KURA-0013` num valor que não cabe em 64 bits) é respondido antes de a chave ser tocada.
+
+<Warning>
+Um erro de negócio guardado volta igual na repetição, mesmo que a situação tenha mudado. Se um lançamento recusou por saldo (`KURA-0001`) e o saldo entrou depois, repetir com a mesma chave devolve a recusa. Para tentar de novo, use outra chave.
+</Warning>
+
+Uma exceção: o commit ou cancel de um hold vencido grava a expiração (o hold vira `canceled` com `cancel_reason: expired`) e responde `KURA-0003`. Aqui a mudança é gravada junto do erro guardado.
+
+A resposta guardada vale por **7 dias** (`DefaultIdempotencyRetention`, em `internal/ledger/adapters/postgres/store.go`). Depois do prazo, a linha é ignorada na leitura e substituída no próximo uso da chave.
+
+### Tentativas
+
+| Resposta | Repetir? |
+|---|---|
+| Sem resposta, `500`, `503` | Sim, com a mesma chave e o mesmo corpo |
+| `409` `KUMI-0009` | Sim, com a mesma chave, depois de um intervalo |
+| `409` `KUMI-0006` de concorrência (`transaction aborted by concurrent updates`) | Sim, com a mesma chave. O Kura já repete a transação até 3 vezes antes de devolver |
+| `409` `KUMI-0006` por `external_id` já usado | Não: o identificador está em uso por outro recurso |
+| `429` `KUMI-0012` | Sim, depois do `Retry-After` |
+| Outro `4xx` | Não: corrija o pedido, e use chave nova |
+
+## Paginação
+
+Toda rota de lista (`GET` de ledgers, ativos, contas, titulares, transações, holds, agendamentos, rotas, saldos, extrato e fechamentos) usa cursor. O código é o pacote `page`, da lib `kumi-core`.
+
+```json
+{
+  "data": [],
+  "page": { "has_more": true, "next_cursor": "eyJ2IjoxLC..." }
+}
+```
+
+| Item | Regra |
+|---|---|
+| `limit` | De 1 a 200, padrão 50. Fora disso, `400` `KUMI-0001` no campo `query.limit` |
+| `cursor` | Opaco: copie o `page.next_cursor` da resposta anterior. Só vale com os mesmos filtros |
+| Fim da lista | `has_more` é `false` e não há `next_cursor` |
+| Ordem | Listas por id, da mais nova para a mais antiga (ids UUIDv7). Extrato, por `version` do saldo, decrescente. Fechamentos, por dia, do mais novo. Rotas, por código |
+| Query vazia | `?holder_id=` é `400` `KUMI-0001` com `KUMI-0010` em `query.holder_id`. Um parâmetro ausente ou com valor, nunca vazio, nas duas superfícies |
+
+Por dentro, o cursor é um JSON em base64url com a versão do formato, a chave de ordem, o id do último item e um hash dos filtros. O hash é um SHA-256 truncado dos filtros não vazios, ordenados. O Kura pede `limit + 1` linhas: a linha a mais só diz que há próxima página. Um cursor com outro filtro, outro `at`, malformado ou de outra versão do formato é `400` `KUMI-0011` (`invalid_cursor`). Não monte nem interprete o cursor no cliente.
+
+Os dados da lista vêm da projeção, então valem as regras da próxima seção.
+
+## Ler depois de escrever
+
+A superfície `query` responde de uma projeção (o schema `read`), montada pelo `projector` a partir dos eventos. É eventualmente consistente, em geral em menos de um segundo. Uma escrita já devolve o recurso, com a sua `version`.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Cliente
+  participant W as ledger-api
+  participant Q as query-api
+
+  C->>W: POST /kura/v1/transactions
+  W-->>C: 201 com entries e version do saldo
+  C->>Q: GET balances do ativo com min_version igual à version
+  alt a projeção alcançou
+    Q-->>C: 200 com o saldo
+  else atrasada
+    Q-->>C: 409 KUMI-0006 com Retry-After 1
+    C->>Q: repete depois de 1 segundo
+    Q-->>C: 200 com o saldo
+  end
+```
+
+Sem `min_version`, um `GET` logo depois da escrita responde o que a projeção tem: a versão anterior, ou `404` para um recurso recém criado. Com `min_version`, a projeção só responde se tiver chegado àquela versão. Senão a resposta é `409` `KUMI-0006` com `Retry-After: 1`. Um recurso ainda não projetado, pedido com `min_version`, também é `409`, não `404`.
+
+A `version` que importa depende do recurso:
+
+| Para ler | Mande como `min_version` |
+|---|---|
+| Um saldo (`GET .../balances/{asset}`) ou o extrato | A `version` de uma entrada da resposta da escrita, que é a do saldo depois dela |
+| Uma transação | A `version` dela. Começa em 1 e cresce a cada estorno |
+| Um hold | A `version` do hold, que sobe a cada mudança de estado |
+| Ledger, ativo, conta, rota, pacote de tarifas, titular, agendamento | A `version` do recurso devolvida pela escrita |
+
+Com `at`, `GET .../balances` e `GET .../balances/{asset}` respondem o saldo no instante pedido. Um instante no futuro é `400`. Junto de `min_version`, a projeção alcança a versão primeiro e depois lê o saldo em `at`, então a `version` da resposta pode ser menor que a pedida.
+
+## Onde está no código
+
+| Assunto | Pacote |
+|---|---|
+| Hash, savepoint e replay | `internal/ledger/command/idempotency.go` |
+| Trava e tabela de chaves | `internal/ledger/adapters/postgres/idempotency.go` e `migrations/ledger` |
+| `KUMI-0007` antes do corpo | `internal/platform/httpkit/operation.go` |
+| `Idempotent-Replayed` | `internal/ledger/httpapi` |
+| Cursor | `page`, em `libs/kumi-core` |
+| `min_version` e `Retry-After` | `internal/projection/query` e `internal/platform/httpkit/request.go` |
+
+Os fontes estão em [`kura`](https://github.com/kumi-blocks/kura/tree/develop/internal). Para o caminho completo de uma escrita, veja o [fluxo de um lançamento](/arquitetura/kura/fluxos/transacao-no-ledger).

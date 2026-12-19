@@ -1,0 +1,47 @@
+---
+title: "Erros"
+description: "Códigos de erro de Webhooks, por rota."
+---
+
+Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pelo `title`.
+
+| Rota | Códigos |
+|---|---|
+| `DELETE /nagare/v1/subscriptions/{subscription_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /nagare/v1/event-types` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /nagare/v1/events/{event_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /nagare/v1/events` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `NAGARE-0005` |
+| `GET /nagare/v1/subscriptions/{subscription_id}/deliveries/{delivery_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /nagare/v1/subscriptions/{subscription_id}/deliveries` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /nagare/v1/subscriptions/{subscription_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /nagare/v1/subscriptions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PATCH /nagare/v1/subscriptions/{subscription_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `NAGARE-0001`, `NAGARE-0002` |
+| `POST /nagare/v1/events/{event_id}/redeliver` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `NAGARE-0004`, `NAGARE-0006`, `NAGARE-0007` |
+| `POST /nagare/v1/subscriptions/{subscription_id}/deliveries/{delivery_id}/retry` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `NAGARE-0004` |
+| `POST /nagare/v1/subscriptions/{subscription_id}/recover` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `NAGARE-0006` |
+| `POST /nagare/v1/subscriptions/{subscription_id}/replays` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /nagare/v1/subscriptions/{subscription_id}/secret/rotate` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /nagare/v1/subscriptions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0017`, `NAGARE-0001`, `NAGARE-0002`, `NAGARE-0003` |
+
+## Catálogo
+
+| Código | Status | Título |
+|---|---|---|
+| `KUMI-0001` | 400 | Validation failed |
+| `KUMI-0002` | 401 | Unauthenticated |
+| `KUMI-0003` | 403 | Module not contracted |
+| `KUMI-0004` | 403 | Insufficient scope |
+| `KUMI-0005` | 404 | Resource not found |
+| `KUMI-0011` | 400 | Invalid cursor |
+| `KUMI-0012` | 429 | Quota exceeded |
+| `KUMI-0013` | 401 | Tenant not resolved |
+| `KUMI-0014` | 500 | Internal error |
+| `KUMI-0015` | 503 | Service unavailable |
+| `KUMI-0017` | 403 | License expired |
+| `NAGARE-0001` | 422 | Invalid webhook URL |
+| `NAGARE-0002` | 422 | Unknown event type |
+| `NAGARE-0003` | 422 | Subscription limit reached |
+| `NAGARE-0004` | 409 | Delivery not retryable |
+| `NAGARE-0005` | 410 | Cursor expired |
+| `NAGARE-0006` | 409 | Subscription disabled |
+| `NAGARE-0007` | 422 | Event type not subscribed |

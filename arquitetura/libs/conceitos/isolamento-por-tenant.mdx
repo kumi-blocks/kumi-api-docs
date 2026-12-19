@@ -1,0 +1,144 @@
+---
+title: "Isolamento por tenant (kumi-tenancy e RLS)"
+description: "De onde vem o tenant de uma requisição, como o registro do Kanri decide se ele pode operar e como o Postgres separa os dados dos tenants com RLS."
+---
+
+Na Kumi, os clientes dividem os mesmos serviços e as mesmas tabelas. O que mantém um tenant longe dos dados de outro são três regras, cada uma com um dono:
+
+1. **O tenant vem só do token verificado.** O claim `tid`, e nada mais, escolhe o tenant. Nenhum header, path ou corpo o escolhe.
+2. **O estado do tenant vem do registro que o Kanri publica.** O serviço decide em memória se o tenant pode operar, sem chamar o Kanri a cada requisição.
+3. **O banco separa as linhas.** Toda tabela com dado de tenant usa Row-Level Security (RLS), e a transação declara o tenant antes de tocar nas tabelas.
+
+As decisões estão nos ADRs [07](https://github.com/kumi-blocks/architecture/blob/develop/adr/07-dados-isolamento-por-tenant.md) (isolamento dos dados) e [21](https://github.com/kumi-blocks/architecture/blob/develop/adr/21-fim-do-hashira-tenants-pelo-kanri-e-rls-nos-produtos.md) (tenants pelo Kanri e dados por RLS nos produtos). As bibliotecas são o `kumi-tenancy`, o `kumi-store` e o `kumi-auth`.
+
+## O modelo
+
+- **SaaS:** todos os tenants de um produto usam o mesmo schema do Postgres, e o RLS os separa. Não existe schema nem banco por tenant. O schema é do produto, não do tenant.
+- **Isolamento físico:** quem exige recebe uma instalação dedicada, que é o mesmo artefato do BYOC rodando na nuvem da Kumi. Não há um terceiro modo no produto.
+- **BYOC:** o mesmo código e o mesmo RLS, com um tenant só.
+
+## Do token ao tenant na requisição
+
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant A as kumi-auth
+  participant T as kumi-tenancy
+  participant R as Registro de tenants
+  participant H as Handler
+  participant D as kumi-store e Postgres
+
+  C->>A: requisição com access token
+  A->>A: verifica o token e lê o claim tid
+  A->>T: tid verificado
+  T->>R: o tenant está ativo e contrata este produto?
+  R-->>T: tenant com status e entitlement
+  T->>H: contexto com o Tenant
+  H->>D: InTx com o contexto
+  D->>D: set_config kumi.tenant_id e search_path
+  D-->>H: só as linhas do tenant
+```
+
+O `kumi-auth` verifica o token e entrega ao `kumi-tenancy` uma função (`TIDFunc`) que devolve só o `tid` já verificado. O middleware do `kumi-tenancy` converte o `tid` em UUID e chama o `Resolver` do serviço. Sem `tid`, com `tid` inválido ou com tenant não admitido, a resposta é `401 KUMI-0013`. Dentro do serviço, `tenancy.Require(ctx)` devolve o `Tenant` ou o mesmo `KUMI-0013`.
+
+O `Tenant` do contexto tem o `ID`, o `Status` (`provisioning`, `active`, `suspended` ou `closed`) e o `Entitlement` (`rate`, `resource_limits` e `usage_blocked`) que o registro admitiu.
+
+### O registro de tenants
+
+O Kanri é o dono dos tenants, dos planos e dos módulos contratados. Cada produto guarda uma cópia do estado de todos os tenants em memória, o `registry.Registry`, e o consulta a cada requisição.
+
+```mermaid
+flowchart LR
+  kanri["Kanri"] -->|"kanri.tenant.v1 e batimento"| topic[("Tópico compactado, 1 partição")]
+  topic --> feedK["KafkaFeed no produto"]
+  file["tenants.json no BYOC"] --> feedF["FileFeed no produto"]
+  feedK --> reg["Registry em memória"]
+  feedF --> reg
+  reg --> gate["Gate: admite o tenant"]
+  gate --> req["Requisição HTTP"]
+```
+
+| Fonte (`TENANCY_FEED`) | Quando | Como funciona |
+|---|---|---|
+| `kafka` | SaaS | Lê o tópico `kanri.tenant.v1` do offset 0, sem consumer group. Fica pronto ao chegar no fim que o tópico tinha na partida. Confere na subida que o tópico é compactado e tem uma só partição, senão o produto não sobe |
+| `file` | BYOC | Lê um arquivo JSON, por padrão `/etc/kumi/tenancy/tenants.json`, e o relê a cada `TENANCY_FEED_RELOAD_EVERY` (`60s`). Sem arquivo bom na partida, o produto não sobe. Um arquivo ruim depois mantém o último bom |
+
+Cada registro traz a versão do tenant, e uma versão menor ou igual à que o registro já tem é ignorada. Um valor nulo (tombstone) tira o tenant. Na leitura do Kafka, o Kanri publica um batimento (`_checkpoint`) com a contagem e um digest dos tenants. Se o registro em memória não bate, o produto relê o tópico, e, se ainda não bater, segue com o que leu e conta em `kumi.tenancy.digest_mismatch`. Sem um batimento que bate por `TENANCY_FEED_STALE_AFTER` (`90s`), o produto avisa em `WARN`, mas continua com o último estado.
+
+O `Gate` é o resolvedor da requisição para cada produto (`registry.NewGate(registry, "kura")`):
+
+| Situação do tenant | Resposta |
+|---|---|
+| Desconhecido, `provisioning`, `suspended` ou `closed` | 401 `KUMI-0013` |
+| Produto fora dos módulos contratados | 403 `KUMI-0003` |
+| `usage_blocked` no produto | 403 `KUMI-0016` |
+| Ativo e contratado | admitido, com o `Entitlement` do produto |
+
+O Gate vale só para a requisição HTTP. Quem consome eventos usa o `tenancy.IDResolver`, porque eventos gravados antes de uma suspensão ainda precisam ser consumidos.
+
+O Kura, o Nagare e o Kiroku usam o `registry.Gate`. O Kagi e o Kanri não usam o Gate: cada um implementa o próprio resolvedor sobre o banco que tem, e o tenant da plataforma passa sempre.
+
+### Eventos e workers
+
+O mesmo contexto de tenant acompanha os eventos. `InjectEventTenant` grava o tenant do contexto na extensão CloudEvents `tenantid`. No consumidor, `RestoreEventContext` devolve o contexto com o tenant do envelope, sem consulta ao registro, e só deve ser usado com eventos de produtores internos e confiáveis. Os workers que passam por todos os tenants percorrem `Registry.ListTenants()` (todos os estados) e montam o contexto de cada um com `tenancy.WithTenant`.
+
+## Do tenant às linhas: `kumi-store` e RLS
+
+A transação é o ponto em que o tenant chega ao banco. O `postgres.DB.InTx` exige um tenant no contexto (senão `KUMI-0013`) e, ao abrir a transação, roda uma vez:
+
+```sql
+SELECT set_config('kumi.tenant_id', $1, true), set_config('search_path', $2, true)
+```
+
+O terceiro argumento `true` faz o valor valer só dentro da transação, o equivalente a um `SET LOCAL`. Por isso uma conexão devolvida ao pool não leva o tenant anterior para a próxima transação.
+
+A tabela, por sua vez, só mostra e só aceita as linhas do tenant declarado. Esta é a política do outbox da `kumi-store`, a forma que os produtos seguem:
+
+```sql
+ALTER TABLE outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE outbox FORCE ROW LEVEL SECURITY;
+CREATE POLICY outbox_tenant ON outbox
+    USING (tenant_id = NULLIF(current_setting('kumi.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('kumi.tenant_id', true), '')::uuid);
+```
+
+- **`FORCE ROW LEVEL SECURITY`:** nem o dono da tabela escapa da política.
+- **Falha fechada:** uma transação sem tenant não vê nem grava nada. O `NULLIF` cobre o caso de uma conexão do pool que já teve um tenant, em que a variável volta como texto vazio.
+- **`WITH CHECK`:** impede também gravar uma linha de outro tenant.
+
+```mermaid
+flowchart TD
+  tx["InTx com o tenant do contexto"] --> set["set_config kumi.tenant_id"]
+  set --> q["Consulta do serviço, sem WHERE de tenant"]
+  q --> pol{"Política RLS: tenant_id igual a kumi.tenant_id?"}
+  pol -->|"sim"| rows["Linhas do tenant"]
+  pol -->|"não"| none["Nenhuma linha"]
+```
+
+Quatro regras de operação seguem dessa mecânica:
+
+- **O role da aplicação não pode ser superusuário nem ter `BYPASSRLS`.** Com esses privilégios o Postgres ignora o RLS sem avisar. Os `migrate` do Kura e do Kiroku recusam como role de aplicação ou de jobs um superusuário, um role com `BYPASSRLS` ou um herdeiro do dono das tabelas.
+- **Jobs que passam por todos os tenants usam um role próprio**, também sem `BYPASSRLS`, e abrem cada transação no tenant da vez, como a API. O papel separado serve à auditoria e a permissões diferentes.
+- **O schema é do produto.** `postgres.NewDB(pool, postgres.WithSchema("kura", "ledger", "catalog"))` põe `kura_ledger` e `kura_catalog`, nessa ordem, no `search_path`. O primeiro é onde o outbox precisa estar. Sem `WithSchema`, toda transação falha antes de tocar no banco.
+- **O outbox grava o `tenant_id` do evento na mesma transação do fato**, sob a mesma política. O relay processa um tenant por vez, cada lote em uma transação com o tenant declarado.
+
+Em uma transação que falha por serialização ou deadlock, o `InTx` roda a função de novo, até 3 tentativas. Esgotadas, o erro é `KUMI-0006`. Por isso a função não pode ter efeito fora da transação.
+
+## Quem usa RLS hoje
+
+As migrações do Kagi, do Kura, do Nagare e do Kiroku têm `FORCE ROW LEVEL SECURITY` nas tabelas com dado de tenant. O Kanri guarda o registro de tenants e as migrações dele não definem políticas de RLS. O Mado só guarda a sessão de quem está logado e também não define políticas.
+
+<Warning>
+Um serviço novo precisa de três coisas ao mesmo tempo: o role da aplicação sem `BYPASSRLS`, `FORCE ROW LEVEL SECURITY` com a política `tenant_id = NULLIF(current_setting('kumi.tenant_id', true), '')::uuid` em toda tabela com dado de tenant, e o `InTx` com o tenant no contexto. Sem qualquer uma, o isolamento deixa de ser do banco e passa a depender de cada `WHERE`.
+</Warning>
+
+## O mesmo princípio fora do banco
+
+O isolamento por tenant segue a mesma ideia em outros pontos. No object storage, o `ScopeToTenant` prefixa toda chave com o `tid` (veja [armazenamento](/arquitetura/libs/fluxos/armazenamento)). Nos eventos, a extensão `tenantid` carrega o tenant. No rate limit, o balde é por `tenant:produto`, com o `tid` do token assinado, lido do tenant que o `kumi-tenancy` pôs no contexto. Um recurso de outro tenant responde `404`, nunca `403`, para não revelar que ele existe ([ADR 03](https://github.com/kumi-blocks/architecture/blob/develop/adr/03-seguranca-do-token.md)).
+
+## Onde está no código
+
+- Contexto de tenant, middleware e eventos: [`kumi-tenancy/go/tenancy`](https://github.com/kumi-blocks/libs/tree/develop/kumi-tenancy/go/tenancy)
+- Registro, feeds e `Gate`: [`kumi-tenancy/go/registry`](https://github.com/kumi-blocks/libs/tree/develop/kumi-tenancy/go/registry)
+- Transação por tenant e outbox: [`kumi-store/go/postgres`](https://github.com/kumi-blocks/libs/tree/develop/kumi-store/go/postgres) e [`kumi-store/go/outbox`](https://github.com/kumi-blocks/libs/tree/develop/kumi-store/go/outbox)
+- Verificação do token que entrega o `tid`: [`kumi-auth/go/auth`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/go/auth). Veja [autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis)

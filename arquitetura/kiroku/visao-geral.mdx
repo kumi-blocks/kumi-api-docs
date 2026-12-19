@@ -1,0 +1,219 @@
+---
+title: "Kiroku: visão geral"
+description: "A trilha de auditoria do cliente: como os fatos dos produtos viram uma cadeia de hash por tenant, onde ela mora e como o cliente a lê e a verifica."
+---
+
+O Kiroku (記録, registro) é a trilha de auditoria do cliente. Ele responde "quem fez o quê, em qual produto, e quando" para um tenant, com prova de que a trilha não foi alterada depois de gravada. O desenho está nos ADRs [23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md) e [25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md).
+
+O Kiroku **registra o que os produtos publicam**. Ele não decide o que é auditado: cada produto publica os seus fatos pelo próprio outbox, e o Kiroku grava. Um fato que falta se corrige no produto, não no Kiroku.
+
+## O que ele guarda
+
+Cada tenant tem duas cadeias independentes, cada uma com a sua numeração `seq`, sem buracos:
+
+| Cadeia | O que entra | De onde vem |
+|---|---|---|
+| `change` | mudanças feitas nos produtos e ações de auditoria, com sucesso ou negadas | fatos de domínio do Kura e fatos `<produto>.audit.recorded.v1` do Kagi, Kanri e Nagare |
+| `access` | requisições negadas e, conforme a política do tenant, leituras com sucesso | registros de acesso que o `kumi-auth` de cada produto escreve e o OTel Collector leva a `kumi.access.v1` |
+
+Cada entrada guarda produto de origem, ação, alvo (tipo e id), ator (id e tipo `user`, `app` ou `system`), resultado, IP, trace, `details` e os três hashes da cadeia. O ator vem do token verificado no produto, não de um campo livre. Veja [Integridade da trilha](/arquitetura/kiroku/conceitos/integridade-da-trilha).
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  subgraph Prod["Produtos"]
+    KURA["Kura"]
+    KAGI["Kagi"]
+    KANRI["Kanri"]
+    NAGARE["Nagare"]
+  end
+  RP[("Redpanda")]
+  COL["OTel Collector"]
+  subgraph KIROKU["platform-kiroku"]
+    API["api: /kiroku/v1"]
+    ING["worker ingest"]
+    ACC["worker access"]
+    REL["worker relay"]
+    CHK["worker checkpoint"]
+    ARC["worker archive"]
+    EXP["worker export"]
+    RET["worker retention"]
+  end
+  PG[("Postgres: schema kiroku_kiroku")]
+  KEYS["kumi-keys: anel kiroku-checkpoint"]
+  OBJ[("Bucket archive com object lock")]
+  EXPB[("Bucket exports")]
+  CLIENT["Cliente: console, SIEM, auditor"]
+
+  KURA -->|"fatos de domínio"| RP
+  KAGI -->|"kagi.audit.v1"| RP
+  KANRI -->|"kanri.audit.v1"| RP
+  NAGARE -->|"nagare.audit.v1"| RP
+  Prod -->|"registro de acesso OTLP"| COL
+  COL -->|"kumi.access.v1"| RP
+  RP --> ING
+  RP --> ACC
+  ING --> PG
+  ACC --> PG
+  REL -->|"kiroku.settings.v1, entry.v1, checkpoint.v1"| RP
+  PG --> REL
+  CHK --> PG
+  CHK --> KEYS
+  ARC --> PG
+  ARC --> OBJ
+  EXP --> PG
+  EXP --> EXPB
+  RET --> PG
+  CLIENT --> API
+  API --> PG
+  API --> KEYS
+  API --> EXPB
+```
+
+## Componentes
+
+O repositório [`kiroku`](https://github.com/kumi-blocks/kiroku/tree/develop) gera um binário, `platform-kiroku` (`cmd/platform-kiroku`). O `RUN_MODE` escolhe o que roda no processo, e `KIROKU_WORKERS` escolhe os laços do worker.
+
+| Deployment | `RUN_MODE` | O que roda |
+|---|---|---|
+| `platform-kiroku-api` | `api` | as rotas `/kiroku/v1/*` |
+| `platform-kiroku-worker` | `worker` | os laços de `KIROKU_WORKERS` |
+| processo único | `all` | API e workers juntos (dev e BYOC pequeno) |
+
+| Laço (`KIROKU_WORKERS`) | O que faz | Precisa de |
+|---|---|---|
+| `ingest` | consome os fatos dos produtos e grava na cadeia `change` | Kafka |
+| `access` | consome `kumi.access.v1` e grava na cadeia `access` | Kafka |
+| `relay` | publica o outbox do Kiroku: política de leitura, stream de entradas e checkpoints assinados | Kafka, papel de jobs |
+| `checkpoint` | assina, uma vez por dia, o topo de cada cadeia | porta de chaves (`KEYS_*`), papel de jobs |
+| `archive` | grava cada mês fechado da cadeia `change` em object storage com object lock | bucket do archive, papel de jobs |
+| `export` | gera os arquivos de exportação e apaga os vencidos | bucket de exportações, papel de jobs |
+| `retention` | expurga o que passou da retenção quente e mantém as partições mensais | papel dono do schema |
+
+Sem bucket de archive, sem bucket de exportações ou sem porta de chaves, o laço correspondente não sobe e o processo avisa no log. A cadeia, a ingestão, a leitura e o `/verify` funcionam sem eles.
+
+Código por pacote:
+
+| Pacote | Papel |
+|---|---|
+| `internal/audit/domain` | cadeia, hash, verificação, checkpoint, política de campos pessoais, configurações |
+| `internal/audit/command` | ingestão, gravação da entrada, checkpoints, arquivo, expurgo, exportação, configurações |
+| `internal/audit/query` | leitura de entradas, verificação, checkpoints e chaves, exportações |
+| `internal/audit/httpapi` | rotas e contrato OpenAPI, gerados com huma |
+| `internal/audit/eventsapi` | consumidor dos fatos e consumidor OTLP dos acessos |
+| `internal/audit/adapters` | Postgres, Kafka (tópicos), object storage, porta de chaves |
+| `internal/platform` | bootstrap, roteador HTTP, migrações |
+
+## Como os registros chegam
+
+<CardGroup cols={2}>
+  <Card title="Fatos de mudança">
+    Os produtos gravam o fato no outbox, na mesma transação da mudança. O relay publica no Redpanda. O `ingest` lê estes tópicos por padrão: `kura.ledger.v1`, `kura.asset.v1`, `kura.account.v1`, `kura.holder.v1`, `kura.fee_package.v1`, `kura.transaction.v1`, `kura.hold.v1`, `kura.scheduled_transaction.v1`, `kagi.audit.v1`, `kanri.audit.v1` e `nagare.audit.v1`. `KIROKU_TOPICS` troca a lista. O fechamento diário do Kura (`kura.daily_close.`) é ignorado.
+  </Card>
+  <Card title="Registros de acesso">
+    O `kumi-auth` de cada produto escreve um registro de log com `kumi.audit=access`. O Collector filtra só esses registros e os exporta em OTLP/JSON para `kumi.access.v1`. O `access` decodifica o OTLP e grava. O pipeline de referência está em `deploy/otel-collector/access-pipeline.yaml` do repositório.
+  </Card>
+</CardGroup>
+
+Duas regras valem para os dois caminhos:
+
+- **O tenant vem do próprio registro.** Num fato, vem do envelope do evento. Num acesso, do atributo `tid`. Por isso um fato escrito antes de um tenant ser suspenso ainda entra na trilha, e os laços por tenant do Kiroku rodam para o tenant em qualquer estado.
+- **Reentrega não duplica.** A ingestão usa um `inbox` no mesmo banco, na mesma transação da entrada: pelo id do evento nos fatos e por `kumi.access.id` nos acessos. Registro de acesso sem `tid` ou sem id é descartado com aviso.
+
+O que o Kiroku guarda de um fato de domínio é o diff do recurso, não o recurso inteiro: o antes e o depois dos campos não pessoais e, dos pessoais, só o nome do campo que mudou. O Kiroku mantém o último estado de cada alvo (`target_states`), fora da cadeia, e guarda dos campos pessoais só um HMAC-SHA256 com sal da própria linha. Um agregado que ele não conhece trata todo campo como pessoal. O primeiro fato de um recurso aparece como linha de base (`details.baseline`).
+
+## Armazenamento
+
+Um schema Postgres, `<DATABASE_SCHEMA>_kiroku` (por padrão `kiroku_kiroku`), compartilhado por todos os tenants sob row level security. Toda tabela com `tenant_id` tem a política `NULLIF(current_setting('kumi.tenant_id', true), '')` e `FORCE`: uma transação sem tenant não vê nem grava nada.
+
+| Tabela | Conteúdo |
+|---|---|
+| `entries` | as entradas das duas cadeias, particionada por mês de `recorded_at`; só inserção |
+| `chain_heads` | último `seq` e último hash de cada cadeia por tenant, travado a cada gravação |
+| `checkpoints` | os checkpoints assinados |
+| `archives` | os meses já arquivados |
+| `settings` | política do tenant: leituras, stream, retenção |
+| `exports` | pedidos de exportação e estado |
+| `target_states` | último estado de cada alvo, para calcular o próximo diff; mutável e fora da cadeia |
+| `actor_labels` | nome de exibição do ator; mutável e fora da cadeia, para poder ser apagado |
+| `inbox`, `outbox` | deduplicação da ingestão e publicação dos eventos do Kiroku |
+
+Três papéis de banco, nenhum com `UPDATE` ou `DELETE` em `entries`:
+
+| Papel | Variável | Para |
+|---|---|---|
+| aplicação | `DATABASE_URL` | API e ingestão: `SELECT` e `INSERT` em `entries`, `checkpoints` e `archives` |
+| jobs | `KIROKU_JOBS_DATABASE_URL` | relay, checkpoint, archive e export, um tenant por transação; precisa ser diferente do papel da aplicação |
+| dono | `KIROKU_MAINTENANCE_DATABASE_URL` | retention: cria e remove partições e roda o expurgo |
+
+O `migrate` recusa um papel de aplicação ou de jobs que seja superusuário, tenha `BYPASSRLS` ou seja o dono das tabelas.
+
+### Arquivo e retenção
+
+| O quê | Padrão | Limites |
+|---|---|---|
+| `change_hot_days`: mudanças no Postgres | 395 | de 30 a 3650 |
+| `access_hot_days`: acessos no Postgres | 90 | de 1 a 395 |
+| `archive_years`: mudanças em arquivo | 5 | de 1 a 10 |
+
+Os pisos existem de propósito: o cliente encurta a trilha quente, mas não a apaga. Depois que um mês fecha, o `archive` grava `<tenant>/change/<aaaa-mm>.ndjson.gz` e o `.manifest.json` do mês no bucket do archive, com object lock em modo COMPLIANCE por `archive_years`. O Kiroku recusa um bucket sem object lock e sem cifra em repouso. Só a cadeia `change` é arquivada.
+
+O `retention` apaga entradas vencidas pela função `purge_entries`, que só o papel dono roda. Uma mudança só é apagada depois de arquivada. Um acesso é apagado ao passar de `access_hot_days`, sem arquivo. Sem bucket de archive, nenhuma mudança é apagada: a trilha fica toda no Postgres. A cadeia continua depois do expurgo, porque o `first_prev_hash` do manifesto de um mês é o `last_hash` do anterior.
+
+## API
+
+A API fica em `/kiroku/v1`, atrás da borda (`api.kumi.dev`). O tenant sai só do claim `tid` do token, nunca do caminho, do corpo ou de um header. O contrato é gerado do código (`make openapi` regrava `api/openapi/kiroku.v1.yaml`), e a referência completa está no site de API.
+
+| Rota | Escopo |
+|---|---|
+| `GET /kiroku/v1/entries`, `GET /kiroku/v1/entries/{entry_id}` | `kiroku:audit:read` |
+| `GET /kiroku/v1/entries/{entry_id}/verify`, `POST /kiroku/v1/verify` | `kiroku:audit:verify` |
+| `GET /kiroku/v1/checkpoints`, `GET /kiroku/v1/checkpoints/keys` | `kiroku:audit:verify` |
+| `POST /kiroku/v1/exports` | `kiroku:exports:write` |
+| `GET /kiroku/v1/exports/{export_id}` e `.../content` | `kiroku:audit:read` |
+| `GET /kiroku/v1/settings` | `kiroku:audit:read` |
+| `PUT /kiroku/v1/settings` | `kiroku:settings:write` |
+
+`kiroku:exports:write` e `kiroku:settings:write` são marcados `step_up` no contrato. A listagem aceita os filtros `from`, `to`, `source`, `kind`, `actor`, `action`, `target_type`, `target_id` e `result`, com cursor. Uma exportação (`csv` ou `ndjson`) é gerada em segundo plano e fica disponível por 7 dias; sem bucket de exportações, `POST /kiroku/v1/exports` responde `409` `KIROKU-0004`.
+
+As leituras da trilha são auditadas como as de qualquer produto: a listagem, a leitura e a verificação de uma entrada e o download de exportação são `x-kumi-audit: sensitive`. Quem lê a trilha aparece na trilha.
+
+## Eventos que o Kiroku publica
+
+| Tipo | Tópico | Para quê |
+|---|---|---|
+| `kiroku.settings.updated.v1` | `kiroku.settings.v1` (compactado) | os produtos aprendem a política de leitura de cada tenant |
+| `kiroku.entry.recorded.v1` | `kiroku.entry.v1` | cópia da entrada, só das cadeias (`change`, `access`) que o tenant põe em `stream_kinds` |
+| `kiroku.checkpoint.signed.v1` | `kiroku.checkpoint.v1` | cada checkpoint assinado |
+
+O Nagare traz `kiroku.entry.recorded.v1` e `kiroku.checkpoint.signed.v1` no catálogo de eventos públicos, então o cliente alimenta o SIEM dele por webhook ou por leitura com cursor, como com qualquer evento.
+
+## Dependências
+
+| Serviço | O que o Kiroku usa dele |
+|---|---|
+| Kagi | JWKS para validar o token (`AUTH_JWKS_URL`), audiência `kiroku`, aviso de rotação de chave (`AUTH_ROTATION_BROKERS`); publica `kagi.audit.v1` |
+| Kanri | registro de tenants: quais tenants existem e se contrataram `kiroku` (`TENANCY_FEED=kafka`); publica `kanri.audit.v1` |
+| Kura, Nagare | publicam os fatos que o Kiroku grava; com `AUDIT_ACCESS_READS=kiroku`, recebem dele a política de leitura |
+| Redpanda | entrada dos fatos e dos acessos, saída dos eventos do Kiroku |
+| OTel Collector | leva os registros de acesso a `kumi.access.v1` |
+| `kumi-keys` | assinatura dos checkpoints, anel `kiroku-checkpoint` (local ou Vault) |
+| `kumi-storage` | os buckets do archive e das exportações ([ADR 33](https://github.com/kumi-blocks/architecture/blob/develop/adr/33-kumi-storage-object-storage-unificado.md)) |
+
+A API só admite tenant ativo que contratou `kiroku`; o tenant que não contratou recebe `KUMI-0003`.
+
+<Note>
+No BYOC, o Kiroku roda sozinho com `TENANCY_FEED=file`, um tenant, sem Kanri e sem Nagare, e aceita qualquer emissor OIDC que o `kumi-auth` aceite. Sem object storage não há arquivo nem expurgo de mudanças. Sem porta de chaves não há checkpoint. Veja [BYOC](/implantacao/byoc).
+</Note>
+
+## Próximas páginas
+
+<CardGroup cols={2}>
+  <Card title="Uma ação auditada" href="/arquitetura/kiroku/fluxos/auditoria">
+    Do pedido no produto até o cliente ler a trilha.
+  </Card>
+  <Card title="Integridade da trilha" href="/arquitetura/kiroku/conceitos/integridade-da-trilha">
+    Cadeia de hash, checkpoints assinados e como o cliente verifica.
+  </Card>
+</CardGroup>

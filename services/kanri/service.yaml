@@ -1,0 +1,6 @@
+name: kanri
+title: Tenants
+route_prefix: /kanri
+version: 1.0.0
+source: kumi-blocks/kanri@b20bc3779d480ca4ea2b0c0ab00adf8d186eb05f
+published_at: "2026-12-19"

@@ -1,0 +1,150 @@
+---
+title: "Erros: o catálogo KUMI e o problem+json"
+description: "Como toda API da Kumi responde um erro: o corpo problem+json, o catálogo de códigos do kumi-core, os códigos de cada produto e como o kumi-openapi os documenta em cada rota."
+---
+
+Toda resposta de erro das APIs da Kumi usa o mesmo corpo e os mesmos códigos. Um cliente decide o que fazer pelo **código** (`KUMI-0004`, `KURA-0001`), nunca pelo título nem pela mensagem. Duas bibliotecas fazem isso:
+
+- `kumi-core`, pacote `errs`: define o código, o erro de Go e o corpo `Problem`.
+- `kumi-openapi`, pacote `apierr`: leva o catálogo para o huma e escreve, no OpenAPI de cada rota, os códigos que ela pode devolver.
+
+O desenho está na seção 4 do [ADR 10](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md).
+
+## O corpo da resposta
+
+O erro é `application/problem+json`, no formato da RFC 9457:
+
+```json
+{
+  "type": "https://kumi.dev/errors/KUMI-0001",
+  "title": "Validation failed",
+  "status": 400,
+  "code": "KUMI-0001",
+  "instance": "/kura/v1/accounts",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "errors": [
+    { "field": "limit", "code": "KUMI-0010" }
+  ]
+}
+```
+
+| Campo | Significado |
+|---|---|
+| `type` | `https://kumi.dev/errors/<código>` |
+| `title` | O título do código no catálogo. Não decida por ele |
+| `status` | O status HTTP |
+| `code` | O código do catálogo, `KUMI-NNNN` ou `<PRODUTO>-NNNN`. **Decida por ele** |
+| `detail` | O que aconteceu nesta requisição. Ausente quando vazio |
+| `instance` | O caminho da requisição |
+| `trace_id` | O trace da requisição, quando há |
+| `errors` | Os campos que falharam na validação, cada um com `field`, `code` e `message` |
+
+## O catálogo base
+
+Os códigos `KUMI-*` valem para todos os serviços. A fonte é o arquivo `errors.yaml` do `kumi-core`, e o `go/errs/base.go` é gerado dele. Um código lançado nunca muda de número.
+
+| Código | Nome | HTTP | Quando |
+|---|---|---|---|
+| `KUMI-0001` | `validation_failed` | 400 | a requisição não passou na validação |
+| `KUMI-0002` | `unauthenticated` | 401 | token ausente, inválido, expirado ou revogado |
+| `KUMI-0003` | `module_not_contracted` | 403 | o tenant não contratou o produto |
+| `KUMI-0004` | `insufficient_scope` | 403 | o token não traz o escopo da rota |
+| `KUMI-0005` | `not_found` | 404 | recurso não encontrado |
+| `KUMI-0006` | `conflict` | 409 | conflito, inclusive transação abortada por concorrência depois das tentativas |
+| `KUMI-0007` | `idempotency_key_required` | 400 | falta o header `Idempotency-Key` |
+| `KUMI-0008` | `idempotency_key_reused` | 422 | `Idempotency-Key` reusada com outra requisição |
+| `KUMI-0009` | `idempotency_in_progress` | 409 | já há uma requisição em andamento com essa chave |
+| `KUMI-0010` | `invalid_field` | 400 | um campo inválido, dentro de `errors` |
+| `KUMI-0011` | `invalid_cursor` | 400 | cursor de paginação malformado, de versão desconhecida ou de outros filtros |
+| `KUMI-0012` | `quota_exceeded` | 429 | acima do rate limit do plano |
+| `KUMI-0013` | `tenant_not_resolved` | 401 | o tenant do token não foi admitido |
+| `KUMI-0014` | `internal_error` | 500 | erro interno |
+| `KUMI-0015` | `unavailable` | 503 | serviço ou dependência indisponível, como o JWKS |
+| `KUMI-0016` | `usage_limit_reached` | 403 | o uso do tenant no produto está bloqueado |
+| `KUMI-0017` | `license_expired` | 403 | licença vencida, em operação administrativa |
+
+Cada definição também carrega o código gRPC correspondente. Os interceptors gRPC do `kumi-auth` respondem com o código gRPC da definição e com o `KUMI-*` em `ErrorInfo.reason`.
+
+### Códigos dos produtos
+
+Cada produto define os próprios códigos com `errs.Define`, com o prefixo dele: `KAGI-`, `KANRI-`, `KIROKU-`, `KURA-`, `MADO-` e `NAGARE-`. Eles ficam no pacote `errcodes` de cada serviço. `Define` exige o formato `PREFIXO-NNNN` e dá panic se o código já foi definido no processo.
+
+## Como um serviço devolve um erro
+
+O serviço devolve um `*errs.Error`, e a camada HTTP o converte em problem+json:
+
+```go
+return errs.Newf(errs.NotFound, "the brand has no %s logo", variant)
+```
+
+- `errs.New` e `errs.Newf` criam o erro com uma definição e um detalhe.
+- `errs.Wrap` guarda a causa, que fica fora da resposta.
+- `WithFields` acrescenta os erros por campo.
+- `errs.ToProblem` monta o `Problem`, e `errs.WriteProblem` o escreve com o `Content-Type` e o status do código.
+- `errs.HasCode(err, errs.Unavailable)` compara pelo código e atravessa erros embrulhados.
+
+Um erro que não é do catálogo vira `KUMI-0014`.
+
+## Como o OpenAPI documenta os erros
+
+O `apierr.Install(api, catalog)` roda antes do primeiro `huma.Register` e faz quatro coisas:
+
+1. Troca o `huma.NewError` para que todo erro do huma, inclusive o de validação, saia em problem+json com um código.
+2. Registra o schema `Problem` e grava o catálogo do serviço na extensão `x-kumi-errors` do documento.
+3. Documenta, em cada operação registrada depois, uma resposta por status com `allOf[Problem, {code: enum}]` e um exemplo por código, e tira a resposta `default` do huma.
+4. Escreve em cada operação a lista de códigos que ela pode devolver, em `x-kumi-error-codes`.
+
+A cadeia comum entra sozinha em toda rota, porque o token, o tenant, o escopo, a cota e a validação podem responder em qualquer uma. É a `DefaultChain()`: `KUMI-0001`, `KUMI-0002`, `KUMI-0013`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0014` e `KUMI-0015`. Os códigos próprios de uma operação entram com `apierr.Declare`:
+
+```go
+huma.Register(api, apierr.Declare(huma.Operation{
+	OperationID: "createTransfer",
+	Method:      http.MethodPost,
+	Path:        "/v1/transfers",
+	Security:    []map[string][]string{{"bearerAuth": {"kura:transfers:write"}}},
+}, ledger.ErrInsufficientFunds, ledger.ErrAccountNotFound), createTransfer)
+```
+
+Declarar um código que não está no catálogo dá panic no registro, então o serviço não sobe com um contrato inconsistente. `WithRateLimitHeaders()` acrescenta à documentação os headers `RateLimit` e `RateLimit-Policy` nas respostas de sucesso e `Retry-After` na `429`.
+
+```mermaid
+flowchart TD
+  def["errs.Define: o código do produto"] --> decl["apierr.Declare: a operação declara o código"]
+  decl --> reg["huma.Register"]
+  reg --> spec["OpenAPI: resposta por status, x-kumi-error-codes e x-kumi-errors"]
+  err["Erro em tempo de execução"] --> prob["Problem: type, title, status, code e errors"]
+  prob --> resp["Resposta application/problem+json"]
+  spec --> docs["Documentação pública: tabela de erros por rota"]
+```
+
+### Erro sem código
+
+Quando o huma devolve um erro sem código (por exemplo, o corpo não bate com o schema), o `apierr` o traduz pelo status:
+
+| Status | Código |
+|---|---|
+| 400 e 422 | `KUMI-0001` |
+| 401 | `KUMI-0002` |
+| 403 | `KUMI-0004` |
+| 404 | `KUMI-0005` |
+| 409 | `KUMI-0006` |
+| 429 | `KUMI-0012` |
+| 503 | `KUMI-0015` |
+| outro | `KUMI-0014` |
+
+Um erro de validação do huma vira um `KUMI-0001` com um item em `errors` por campo, cada um com o código `KUMI-0010`. Um erro 5xx sem código não leva `detail`, para não vazar a causa.
+
+## O teste de contrato
+
+O catálogo e as rotas precisam concordar nos dois sentidos, e dois testes garantem isso:
+
+- `apierr.NewRecorder()` e `Recorder.Wrap(handler)` registram, nos testes de integração, o código de cada resposta problem+json por padrão de rota. `FindUndeclared(spec)` lista as combinações `"MÉTODO /path: código"` que a rota respondeu sem declarar.
+- `apierr.FindUndocumented(spec, catalog...)` lista os códigos do catálogo do serviço que nenhuma rota declara.
+
+Na documentação publicada, o gerador do repositório `kumi-api-docs` lê o `x-kumi-error-codes` de cada operação e acrescenta à descrição dela a lista de códigos que ela pode devolver.
+
+## Onde está no código
+
+- Catálogo, erro e problem+json: [`kumi-core/go/errs`](https://github.com/kumi-blocks/libs/tree/develop/kumi-core/go/errs), com a fonte em [`kumi-core/errors.yaml`](https://github.com/kumi-blocks/libs/blob/develop/kumi-core/errors.yaml)
+- Integração com o huma e teste de contrato: [`kumi-openapi/go/apierr`](https://github.com/kumi-blocks/libs/tree/develop/kumi-openapi/go/apierr)
+- Paginação por cursor, que usa `KUMI-0010` e `KUMI-0011`: [`kumi-core/go/page`](https://github.com/kumi-blocks/libs/tree/develop/kumi-core/go/page)

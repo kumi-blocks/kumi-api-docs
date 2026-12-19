@@ -1,0 +1,51 @@
+---
+title: "Erros"
+description: "Códigos de erro de Tenants, por rota."
+---
+
+Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pelo `title`.
+
+| Rota | Códigos |
+|---|---|
+| `GET /kanri/v1/plans/{plan_id}` | `KANRI-0001`, `KANRI-0006`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kanri/v1/plans` | `KANRI-0001`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kanri/v1/tenant` | `KANRI-0005`, `KANRI-0008`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kanri/v1/tenants/{tenant_id}/registry-file` | `KANRI-0001`, `KANRI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kanri/v1/tenants/{tenant_id}` | `KANRI-0001`, `KANRI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /kanri/v1/tenants` | `KANRI-0001`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/plans/{plan_id}/versions` | `KANRI-0001`, `KANRI-0006`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/plans` | `KANRI-0001`, `KANRI-0007`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/registry/republish` | `KANRI-0001`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/tenants/{tenant_id}/close/approve` | `KANRI-0001`, `KANRI-0002`, `KANRI-0003`, `KANRI-0004`, `KANRI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/tenants/{tenant_id}/close` | `KANRI-0001`, `KANRI-0002`, `KANRI-0003`, `KANRI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/tenants/{tenant_id}/reactivate` | `KANRI-0001`, `KANRI-0002`, `KANRI-0003`, `KANRI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/tenants/{tenant_id}/suspend` | `KANRI-0001`, `KANRI-0002`, `KANRI-0003`, `KANRI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /kanri/v1/tenants` | `KANRI-0001`, `KANRI-0006`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /kanri/v1/tenants/{tenant_id}/contract` | `KANRI-0001`, `KANRI-0002`, `KANRI-0005`, `KANRI-0006`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0010`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+
+## Catálogo
+
+| Código | Status | Título |
+|---|---|---|
+| `KANRI-0001` | 403 | Platform tenant required |
+| `KANRI-0002` | 409 | Invalid tenant transition |
+| `KANRI-0003` | 403 | Multi-factor authentication required |
+| `KANRI-0004` | 409 | Close request cannot be approved |
+| `KANRI-0005` | 404 | Tenant not found |
+| `KANRI-0006` | 404 | Plan not found |
+| `KANRI-0007` | 409 | Plan already exists |
+| `KANRI-0008` | 403 | Customer tenant token required |
+| `KUMI-0001` | 400 | Validation failed |
+| `KUMI-0002` | 401 | Unauthenticated |
+| `KUMI-0003` | 403 | Module not contracted |
+| `KUMI-0004` | 403 | Insufficient scope |
+| `KUMI-0006` | 409 | Conflict |
+| `KUMI-0007` | 400 | Idempotency-Key header is required |
+| `KUMI-0008` | 422 | Idempotency-Key reused with a different request |
+| `KUMI-0009` | 409 | Request with this Idempotency-Key is in progress |
+| `KUMI-0010` | 400 | Invalid field |
+| `KUMI-0011` | 400 | Invalid cursor |
+| `KUMI-0012` | 429 | Quota exceeded |
+| `KUMI-0013` | 401 | Tenant not resolved |
+| `KUMI-0014` | 500 | Internal error |
+| `KUMI-0015` | 503 | Service unavailable |

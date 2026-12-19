@@ -1,0 +1,212 @@
+---
+title: "Armazenamento de arquivos (kumi-storage)"
+description: "A porta única de object storage da Kumi: os backends, o isolamento por tenant, como o Kagi guarda um logo e o Kiroku arquiva a trilha, e o chart de desenvolvimento."
+---
+
+O `kumi-storage` é a porta de object storage da Kumi. Um serviço grava e lê arquivos por uma interface pequena, `storage.Bucket`, sem falar com a API de uma nuvem. Trocar o provedor (AWS S3, MinIO, Azure Blob, Google Cloud Storage ou diretório local) é configuração. O desenho está no [ADR 33](https://github.com/kumi-blocks/architecture/blob/develop/adr/33-kumi-storage-object-storage-unificado.md).
+
+Dois serviços o usam hoje:
+
+| Serviço | O que guarda | Bucket (variável) | Lock |
+|---|---|---|---|
+| Kiroku | O arquivo mensal da trilha de auditoria | `KIROKU_ARCHIVE_BUCKET` | sim, retenção por objeto |
+| Kiroku | As exportações da trilha | `KIROKU_EXPORTS_BUCKET` | não |
+| Kagi | O logo do tenant, da marca do console | `KAGI_BRANDING_BUCKET` | não |
+
+Um bucket vazio na configuração desliga o uso. Sem `KAGI_BRANDING_BUCKET`, o upload de logo responde `409` e o console mostra o nome do tenant. Sem `KIROKU_ARCHIVE_BUCKET`, o Kiroku não arquiva nem expurga mudanças. Sem `KIROKU_EXPORTS_BUCKET`, não há exportação.
+
+## A porta
+
+`storage.Bucket` tem nove operações:
+
+| Operação | O que faz |
+|---|---|
+| `Put` | Grava um objeto. Aceita `ContentType`, `Size` (`storage.UnknownSize` sobe em partes), `SHA256`, `Metadata`, `IfAbsent`, `Retention` e `LegalHold` |
+| `Open` | Lê o objeto inteiro ou uma faixa (`Offset` e `Length`) e devolve o `ObjectInfo` |
+| `Stat` | Lê os metadados sem o corpo |
+| `Delete` | Apaga todas as versões da chave, a corrente primeiro. Chave ausente não é erro |
+| `List` | Lista plana, em ordem de chave, com cursor opaco e até 1000 objetos por página |
+| `SignGetURL`, `SignPutURL` | URL assinada, com TTL de até 7 dias. Nenhum uso atual as chama |
+| `SetLegalHold` | Liga ou desliga o legal hold de um objeto |
+| `CheckBucket` | Confere que o bucket existe, tem lock e cifra em repouso, conforme `BucketRequirements` |
+
+Pontos que importam para quem integra:
+
+- **Retenção só em modo compliance.** `Retention{Until}` impede que qualquer pessoa, inclusive o dono da conta, apague o objeto antes do prazo. O modo governance não existe na porta.
+- **`IfAbsent` cria só se a chave estiver livre.** Se já existir, o `Put` falha com `ErrExists`. É o que impede sobrescrever o arquivo de um mês.
+- **`SHA256` é conferido pela biblioteca** enquanto o corpo passa. Se não bate, o upload falha com `ErrRejected` e o digest fica no metadado `kumi-sha256`.
+- **`Delete` nunca deixa só um marcador.** Num bucket versionado, apaga cada versão. Versão sob retenção ou legal hold responde `ErrLocked`.
+
+Os erros se testam com `errors.Is`:
+
+| Erro | Quando |
+|---|---|
+| `ErrNotFound` | objeto ou bucket não existe |
+| `ErrExists` | `IfAbsent` numa chave ocupada |
+| `ErrLocked` | objeto sob retenção ou legal hold |
+| `ErrUnavailable` | rede, `429` ou `5xx` do provedor: a operação falha, sem fallback |
+| `ErrRejected` | o provedor ou a biblioteca recusou a operação (chave, opção ou digest inválidos) |
+
+## Os backends
+
+O módulo base (`kumi-storage/go`) usa só a biblioteca padrão e traz o pacote `storage`, o `localfs` e o fake de testes. Cada SDK de nuvem fica em um módulo à parte. O serviço escolhe um provedor por processo com `STORAGE_PROVIDER` e passa ao `storage.Open` as fábricas dos provedores que o binário aceita, sem registro global.
+
+| `STORAGE_PROVIDER` | Módulo | Provedores | Como trava um objeto |
+|---|---|---|---|
+| `s3` | `kumi-storage/go/s3` | AWS S3, MinIO, Ceph RGW (sobre `minio-go`) | `COMPLIANCE` com `RetainUntilDate`, num bucket criado com Object Lock |
+| `azure` | `kumi-storage/go/azblob` | Azure Blob Storage | política de imutabilidade em modo `Locked`, num container com imutabilidade por versão |
+| `gcs` | `kumi-storage/go/gcs` | Google Cloud Storage | retenção do objeto em modo `Locked`, num bucket com object retention |
+| `local` | `kumi-storage/go/storage/localfs` | diretório local | só simulada |
+
+<Warning>
+O `localfs` serve só para desenvolvimento e teste de unidade. `CheckBucket` com `Lock` ou `Encryption` sempre falha nele: arquivo em disco não é WORM nem é cifrado em repouso. Nenhum serviço arquiva a trilha no `localfs`.
+</Warning>
+
+Na AWS a credencial vem da cadeia padrão do SDK (por exemplo IRSA). No Azure vem de `DefaultAzureCredential`, e no GCS das Application Default Credentials, as duas por workload identity. Chave estática (`STORAGE_S3_ACCESS_KEY` e `STORAGE_S3_SECRET_KEY`) existe só para MinIO e Ceph.
+
+## Camadas e isolamento por tenant
+
+O `storage.Open` devolve um `Client`. O `client.OpenBucket(ctx, nome)` valida o nome e devolve um `Bucket` já protegido por uma camada que, para qualquer backend, valida a chave, as opções e o digest antes de o provedor ver o pedido. O serviço então empilha dois decoradores:
+
+1. `storage.MarkClass(bucket, classe)` grava o metadado `kumi-class` (o uso do bucket, como `kiroku-archive`) em todo objeto.
+2. `storage.ScopeToTenant(bucket, tid)` prefixa toda chave com `<tid>/`, limita o `List` a esse prefixo, devolve as chaves sem o prefixo e grava `kumi-tenant`.
+
+```mermaid
+flowchart LR
+  svc["Código do serviço"] --> scope["ScopeToTenant: prefixo tid e kumi-tenant"]
+  scope --> cls["MarkClass: kumi-class"]
+  cls --> guard["Camada do Client: valida chave, opções e digest"]
+  guard --> be["Backend: s3, azblob, gcs ou localfs"]
+  be --> store[("Bucket do provedor")]
+```
+
+O serviço nunca monta o prefixo do tenant. O `Bucket` sem escopo fica para jobs de manutenção. Isso fecha o isolamento no tipo: uma chave de outro tenant não é expressável por um `Bucket` com escopo, e o teste de conformidade de cada backend prova que um escopo não lê, não lista nem apaga o objeto do outro.
+
+A validação recusa chave vazia, com mais de 1024 bytes, que não seja UTF-8, que comece com `/`, que tenha segmento vazio, `.` ou `..`, ou caractere de controle. O nome do tenant que entra no `ScopeToTenant` é validado como um segmento de chave.
+
+O isolamento por tenant do storage é lógico, por prefixo, e vale para o SaaS. O isolamento físico é a instalação dedicada, o mesmo artefato do BYOC, como no [ADR 07](https://github.com/kumi-blocks/architecture/blob/develop/adr/07-dados-isolamento-por-tenant.md).
+
+## Um bucket por uso
+
+O bucket é por uso (classe de dado), e não por tenant, porque lock, expiração e acesso são propriedades do bucket. Misturar arquivo travado com exportação temporária não funciona: uma retenção padrão no bucket com lock prenderia as exportações e o expurgo delas falharia. Por isso o Kiroku recusa subir com o mesmo bucket para arquivo e exportação.
+
+Ninguém cria bucket pelo código. A credencial do serviço só lê e grava objetos nos próprios buckets. No SaaS a infraestrutura cria os buckets, no BYOC o cliente cria, e no stack local um passo `mc mb --with-lock` cria os do MinIO. O `CheckBucket` na subida e no `/readyz` recusa um bucket que não bate com o que o uso exige.
+
+## Fluxo: o Kagi guarda o logo de um tenant
+
+O logo é enviado em `PUT /v1/branding/logo/{variant}`, com o escopo `kagi:branding:write`. O Kagi aceita PNG, JPEG ou WebP pelo conteúdo, decodifica e grava de novo como PNG, sem metadados. A versão do logo é o SHA-256 do PNG gravado, e a chave no storage é `logo/<variante>-<versão>.png`.
+
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant K as Kagi
+  participant L as LogoStore
+  participant S as kumi-storage
+  participant B as Bucket kagi-branding
+
+  C->>K: PUT /v1/branding/logo/variant
+  K->>K: valida a imagem e regrava como PNG
+  K->>L: PutLogo com tenant e logo
+  L->>S: ScopeToTenant com o tid
+  S->>B: Put tid/logo/variante-versao.png com IfAbsent
+  B-->>S: objeto gravado
+  S-->>L: ok
+  L-->>K: ok
+  K->>K: grava a referência na marca do tenant
+  K-->>C: marca atualizada
+
+  C->>K: GET /v1/branding/logo/variant
+  K->>L: OpenLogo com tenant e chave
+  L->>S: ScopeToTenant com o tid
+  S->>B: Open tid/logo/variante-versao.png
+  B-->>K: bytes do PNG
+  K-->>C: PNG com ETag da versão
+```
+
+Detalhes verificados no código do Kagi:
+
+- O `Put` usa `IfAbsent` e o SHA-256 do PNG. Como a chave contém a versão, o mesmo conteúdo cai sempre na mesma chave. Se o objeto já existe, o `ErrExists` é tratado como sucesso, e enviar de novo o logo que já é o da marca nem chega a gravar.
+- Se gravar a referência na marca falhar, o Kagi apaga o arquivo que acabou de gravar. O logo que a nova versão substitui é removido do bucket depois que a marca aponta para o novo, e, se essa remoção falhar, o arquivo só fica para trás.
+- Ao encerrar um tenant, um worker apaga os logos dele listando o prefixo `logo/` em páginas de 100 objetos.
+- O Kagi confere o bucket (cifra em repouso, sem exigir lock) na subida e a cada `KAGI_BRANDING_CHECK_EVERY` (padrão 30 s), e se reporta degradado se ele falhar.
+
+## Fluxo: o Kiroku arquiva um mês da trilha
+
+O worker de arquivo do Kiroku grava, por tenant e por mês, um objeto `<tenant>/change/<aaaa-mm>.ndjson.gz` e o manifesto dele, os dois com retenção. Na subida o Kiroku só continua se o bucket de arquivo passar em `CheckBucket(Lock, Encryption)`, e o resultado entra no `/readyz` como `archive-bucket`.
+
+```mermaid
+sequenceDiagram
+  participant J as Worker de arquivo
+  participant A as ArchiveStore
+  participant S as kumi-storage
+  participant B as Bucket kiroku-archive
+
+  J->>A: PutLocked com chave, corpo e prazo
+  A->>S: ScopeToTenant com o tenant do contexto
+  A->>S: Put com SHA256, IfAbsent e Retention
+  S->>B: grava com retenção compliance
+  alt a chave já existe
+    B-->>S: ErrExists
+    A->>S: Stat da chave
+    S-->>A: digest do objeto existente
+    A->>A: compara o digest com o do mês: igual segue, diferente falha
+  end
+  A-->>J: ok
+```
+
+O `ArchiveStore` exige o tenant no contexto, e a chave que recebe já começa pelo `tid`. Uma chave de outro tenant é recusada antes de chegar ao provedor. O job nunca sobrescreve: repetir um mês depois de uma falha encontra o objeto com o mesmo digest e segue.
+
+As exportações usam o mesmo desenho no bucket sem lock, com `Put` comum e `Delete` pelo job de expurgo, que as apaga em 7 dias. O download passa pelo próprio Kiroku, na rota `getExportContent` (`/exports/{export_id}/content`), que lê do bucket e transmite. Assim ele fica sob o token, o escopo e a trilha de acesso, e o navegador não precisa alcançar o storage do cliente.
+
+## Configuração
+
+O segredo vem só de variável de ambiente.
+
+| Variável | Descrição |
+|---|---|
+| `STORAGE_PROVIDER` | `s3`, `azure`, `gcs` ou `local`. Obrigatória |
+| `STORAGE_REQUIRE_ENCRYPTION` | Padrão `true`. Com `false`, o `CheckBucket` não confere a cifra (MinIO local sem KMS) |
+| `STORAGE_S3_ENDPOINT` | `host:porta` ou URL. Vazio é a AWS |
+| `STORAGE_S3_REGION` | Região |
+| `STORAGE_S3_SECURE` | HTTPS, padrão `true` |
+| `STORAGE_S3_PATH_STYLE` | `true` para MinIO e Ceph sem DNS por bucket. Padrão `false` |
+| `STORAGE_S3_ACCESS_KEY`, `STORAGE_S3_SECRET_KEY` | Só MinIO e Ceph. As duas vão juntas |
+| `STORAGE_S3_SSE`, `STORAGE_S3_KMS_KEY_ID` | `s3` ou `kms` e a chave do SSE-KMS |
+| `STORAGE_AZURE_ACCOUNT_URL`, `STORAGE_AZURE_ACCOUNT_KEY` | Conta do Azure. A chave é só do Azurite |
+| `STORAGE_GCS_PROJECT`, `STORAGE_GCS_ENDPOINT` | Projeto do GCS. O endpoint é só do emulador |
+| `STORAGE_LOCAL_DIR` | Diretório do `localfs` |
+| `KAGI_BRANDING_BUCKET`, `KIROKU_ARCHIVE_BUCKET`, `KIROKU_EXPORTS_BUCKET` | Nome do bucket (container no Azure) de cada uso |
+
+A cifra em repouso é a do provedor, conferida pelo `CheckBucket`. No S3, `STORAGE_S3_SSE` manda a cifra em todo `Put`. Azure e GCS cifram sempre, e a chave gerenciada pelo cliente (CMK ou CMEK) é configuração do bucket, fora da biblioteca.
+
+## Como é implantado
+
+O chart [`kumi-objectstore`](https://github.com/kumi-blocks/kumi-helm/tree/develop/charts/kumi-objectstore) sobe um object storage S3 para os ambientes de desenvolvimento e locais. Ele não serve para BYOC: lá a nuvem do cliente fornece os buckets.
+
+```mermaid
+flowchart LR
+  subgraph chart["Chart kumi-objectstore"]
+    init["initContainer: identidades"]
+    sw["StatefulSet: SeaweedFS, 1 pod"]
+    job["Job pós-instalação: cria os buckets"]
+    np["NetworkPolicy: só a porta 8333"]
+  end
+  sec["Secrets com STORAGE_S3_ACCESS_KEY e STORAGE_S3_SECRET_KEY"] --> init
+  init --> sw
+  job --> sw
+  kagi["Kagi"] -->|"S3 na porta 8333"| sw
+  kiroku["Kiroku"] -->|"S3 na porta 8333"| sw
+```
+
+- **SeaweedFS em um pod.** Um `StatefulSet` com um volume (`5Gi` por padrão). Master, volume e filer escutam só no loopback, porque as APIs HTTP deles não têm autenticação. O S3 na porta `8333` é a única entrada, e a `NetworkPolicy` só deixa essa porta aberta.
+- **Uma identidade por serviço.** Um `initContainer` monta o `s3.json` com o admin e com um usuário por serviço, cada um limitado aos próprios buckets. O admin só serve para criar buckets.
+- **Os buckets, em um Job.** Depois de cada install ou upgrade, um Job cria o bucket se não existir, com Object Lock quando `objectLock: true` (não dá para ligar depois), cifra SSE-S3 quando `encryption: true` e uma regra de expiração em dias quando `expireDays` existe.
+- **No ambiente dev** (`kumi-gitops`), os buckets são `kagi-branding` (cifrado), `kiroku-archive` (com Object Lock e cifrado) e `kiroku-exports` (cifrado, expira em 8 dias, a rede de segurança do expurgo de 7). O Kagi e o Kiroku apontam para o serviço do chart com `STORAGE_PROVIDER=s3`, `STORAGE_S3_PATH_STYLE=true` e `STORAGE_S3_SECURE=false`, e recebem a credencial por um Secret por serviço.
+
+## Onde está no código
+
+- Porta, configuração, erros, validação e escopo de tenant: [`kumi-storage/go/storage`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage/go/storage)
+- Backends: [`s3`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage/go/s3), [`azblob`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage/go/azblob), [`gcs`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage/go/gcs) e [`localfs`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage/go/storage/localfs)
+- Conformidade que todo backend passa, com fake em memória: [`storagetest`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage/go/storage/storagetest)
+- Uso no Kagi: [`kagi/identity/adapters/objectstore`](https://github.com/kumi-blocks/kagi/tree/develop/kagi/identity/adapters/objectstore)
+- Uso no Kiroku: [`internal/audit/adapters/objectstore`](https://github.com/kumi-blocks/kiroku/tree/develop/internal/audit/adapters/objectstore)

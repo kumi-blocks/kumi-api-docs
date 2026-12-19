@@ -1,0 +1,45 @@
+---
+title: "Kumi"
+description: "Blocos financeiros que um cliente contrata e roda no SaaS ou na própria nuvem."
+---
+
+A Kumi é um conjunto de blocos para construir produtos financeiros: um ledger de partidas dobradas, identidade, registro de tenants, eventos com webhooks, trilha de auditoria e um console web. Cada bloco é um serviço com repositório, banco e API próprios. Todos partilham as mesmas bibliotecas, o mesmo token e o mesmo jeito de isolar tenants.
+
+O produto que o cliente contrata é o financeiro, hoje o ledger. A plataforma (identidade, tenants, eventos, auditoria e console) vem junto e não é vendida sozinha.
+
+```mermaid
+flowchart LR
+    cliente["Sistema do cliente"] -->|"token do Kagi"| borda["Borda: api.kumi.dev"]
+    pessoa["Pessoa no navegador"] --> console["Mado: console.kumi.dev"]
+    console --> borda
+    console --> kagi["Kagi: auth.kumi.dev"]
+    cliente --> kagi
+    borda --> kura["Kura: ledger"]
+    borda --> kanri["Kanri: tenants"]
+    borda --> nagare["Nagare: webhooks"]
+    borda --> kiroku["Kiroku: auditoria"]
+    nagare -->|"webhook assinado"| cliente
+```
+
+## Por onde começar
+
+<CardGroup cols={2}>
+  <Card title="Módulos" href="/visao-geral/modulos">
+    O que cada serviço e biblioteca faz e quem é dono de cada dado.
+  </Card>
+  <Card title="Como os módulos se conectam" href="/visao-geral/como-se-conectam">
+    Token, registro de tenants, eventos e auditoria entre os serviços.
+  </Card>
+  <Card title="Implantação e BYOC" href="/implantacao/byoc">
+    Charts, GitOps, segredos, Postgres e observabilidade de um ambiente.
+  </Card>
+  <Card title="Catálogo de erros" href="/erros">
+    Todos os códigos de erro, com os serviços que os devolvem.
+  </Card>
+</CardGroup>
+
+## Referência das APIs
+
+Cada serviço com API pública tem uma aba com a referência gerada do contrato que o próprio binário serve, o changelog e os erros por rota. O contrato vem do código: cada merge na `develop` do serviço atualiza esta documentação quando a API muda.
+
+Cada um desses serviços também serve o próprio contrato e um Swagger UI na sua rota, por exemplo `/kura/v1/docs` e, no Kagi, `/v1/docs`.

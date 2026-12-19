@@ -1,0 +1,198 @@
+---
+title: "Kanri: visão geral"
+description: "O plano de controle da Kumi: dono do tenant, do contrato e do catálogo de planos, e quem publica o registro de tenants que os produtos leem."
+---
+
+O Kanri é o plano de controle da Kumi. Ele é o dono do **tenant**: cria, suspende, reativa e encerra, guarda o contrato (plano e produtos) e publica o estado inteiro de cada tenant para os produtos. É um repositório, um módulo Go e um binário, `platform-kanri`.
+
+Ele ocupa o papel do antigo Hashira (ADR 09). A diferença de fundo é que o Kanri **não cria nada dentro dos produtos**: os dados de cada produto ficam isolados por RLS na coluna `tenant_id` (ADR 21), então um tenant novo não exige provisionamento em Kura, Nagare ou Kiroku. Ele só aparece no registro e passa a ser atendido.
+
+## Papel na Kumi
+
+| O Kanri faz | O Kanri não faz |
+|---|---|
+| Cria o tenant e guarda seu ciclo de vida: `provisioning`, `active`, `suspended`, `closed` | Guardar pessoas, senhas, apps ou chaves de token: isso é do [Kagi](/arquitetura/kagi/visao-geral) |
+| Mantém o catálogo de planos, em versões imutáveis, e o contrato de cada tenant | Criar schema, banco ou qualquer recurso por tenant nos produtos |
+| Publica o estado de cada tenant no tópico compactado `kanri.tenant.v1` | Ser chamado por produto a cada requisição: o produto decide sozinho, com o registro em memória |
+| Empurra o estado desejado do tenant ao Kagi, que cria e liga a organização | Medir uso nem bloquear por cota: os campos existem no contrato, mas nada os mede hoje |
+| Grava um fato de auditoria por mudança, lido pelo Kiroku | Emitir licença: a emissão é feita pela ferramenta `tools/kumi-license` (veja [licenciamento](/arquitetura/kanri/fluxos/licenciamento)) |
+
+O Kagi, o Kanri e o Mado são serviços de plataforma. Quem opera o Kanri é um operador da Kumi, com token do **tenant de plataforma**. O cliente só lê o próprio tenant.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    ops["Operador da Kumi: console ou API"]
+    cust["Cliente: GET /kanri/v1/tenant"]
+
+    subgraph kanri["platform-kanri"]
+        api["API: RUN_MODE api"]
+        worker["Worker: RUN_MODE worker"]
+    end
+
+    pg[("Postgres: tenants, planos, outbox")]
+    reg[("kanri.tenant.v1: compactado, 1 partição")]
+    aud[("kanri.audit.v1: 3 partições, 7 dias")]
+    kagi["Kagi: PUT /v1/tenants/id"]
+    prod["Kura, Nagare, Kiroku: registro em memória"]
+    kiroku["Kiroku: trilha de auditoria"]
+
+    ops --> api
+    cust --> api
+    api --> pg
+    worker --> pg
+    worker --> reg
+    worker --> aud
+    worker --> kagi
+    reg --> prod
+    aud --> kiroku
+```
+
+O processo tem dois lados, escolhidos por `RUN_MODE`: `api` serve as rotas, `worker` roda os laços, e `all` roda os dois no mesmo processo. O chart de ambiente (`kumi-helm`) sobe um componente `server` em `all`.
+
+### Módulos
+
+| Pacote | O que tem |
+|---|---|
+| `internal/tenants` | o tenant: `domain` (estados, versão, pedido de encerramento), `command` (criar, suspender, reativar, encerrar, trocar contrato, publicar, reconciliar), `query`, `httpapi` e os adaptadores `postgres`, `kafka` e `kagi` |
+| `internal/commercial` | o catálogo de planos e suas versões: `domain`, `command`, `query`, `httpapi` e o adaptador `postgres` |
+| `internal/platform/bootstrap` | configuração, montagem dos módulos, rotas e laços do `worker` |
+| `internal/platform/httpkit` | huma, `kumi-auth` na frente de toda rota, escopos `x-kumi-scopes`, quem pode chamar o quê |
+| `internal/platform/idempotency` | `Idempotency-Key` guardada na transação da escrita |
+| `internal/platform/audit` | o fato `kanri.audit.recorded.v1` gravado no outbox |
+| `internal/platform/pgtx`, `migrate` | transação no contexto e migrações (goose) |
+
+O código está em [`kanri`](https://github.com/kumi-blocks/kanri/tree/develop). O contrato da API é gerado do código (huma) e fica em `api/openapi/kanri.v1.yaml`.
+
+## Banco
+
+Um Postgres só, um schema de plataforma, **sem RLS**: o Kanri guarda dados da Kumi sobre os tenants, não dados dos tenants. Migrações em `migrations/kanri`.
+
+| Tabela | Para que serve |
+|---|---|
+| `plans`, `plan_versions` | o catálogo; uma versão de plano nunca muda depois de criada |
+| `tenants` | o tenant, o contrato (`plan_id`, `plan_version`, `overrides`), os entitlements já resolvidos (`products`), a `version` publicada, o estado no Kagi (`identity_*`) e as datas de encerramento e remoção |
+| `close_requests` | o primeiro dos dois operadores que encerram um tenant, com validade de 24 horas |
+| `outbox` | os eventos do registro e os fatos de auditoria, na mesma transação da mudança |
+| `idempotency_keys` | a chave, o hash do pedido e a resposta de cada escrita |
+
+A tabela `audit_log` foi removida (migração 00002): a auditoria vai para o Kiroku pelo outbox.
+
+## O que o worker faz
+
+O `worker` cria o tópico do registro na partida (compactado, 1 partição) e **recusa subir** se ele existir com outra configuração. Cria também `kanri.audit.v1` se não existir. Depois roda três laços:
+
+| Laço | Intervalo padrão | O que faz |
+|---|---|---|
+| `registry-publish` | 1 s (`KANRI_RELAY_INTERVAL`) | publica o outbox em ordem, sob um lock do Postgres; a cada 30 s (`KANRI_CHECKPOINT_EVERY`) remove do tópico os tenants encerrados há mais de 90 dias e publica o batimento |
+| `registry-audit` | 10 min (`KANRI_TOPIC_AUDIT_EVERY`) | lê o tópico do início e republica o tenant que falta ou está em outra versão, e repete o tombstone de quem já foi removido |
+| `identity-reconcile` | 1 s (`KANRI_IDENTITY_INTERVAL`) | chama o Kagi para cada tenant cujo estado lá está atrás do desejado |
+
+Um só escritor publica por vez, mesmo com várias réplicas, porque a ordem do tópico de uma partição precisa ser total para o digest do batimento fechar. As métricas `kanri_identity_pending` e `kanri_identity_oldest_pending_seconds` medem o atraso do Kagi.
+
+Sem `KAGI_URL`, o `worker` avisa e segue: nenhum tenant novo sai de `provisioning`.
+
+## Eventos que o Kanri emite
+
+### Em `kanri.tenant.v1`
+
+O corpo de todo evento é o estado inteiro do tenant (`registry.Record`, da `kumi-tenancy`): `tenant_id`, `version`, `status`, `status_reason`, `products` (com `rate`, `resource_limits` e `usage_blocked`), `plan` e `updated_at`. A chave é `<tenant_id>:<tenant_id>`.
+
+| Tipo | Quando |
+|---|---|
+| `kanri.tenant.created.v1` | o tenant é criado, em `provisioning` |
+| `kanri.tenant.activated.v1` | o Kagi confirmou a organização e o tenant virou `active` |
+| `kanri.tenant.suspended.v1` | um operador suspendeu |
+| `kanri.tenant.reactivated.v1` | um operador reativou |
+| `kanri.tenant.entitlements_updated.v1` | o contrato mudou e o que os produtos veem também |
+| `kanri.tenant.closed.v1` | o segundo operador aprovou o encerramento |
+| `kanri.tenant.republished.v1` | a conferência do tópico ou `POST /kanri/v1/registry/republish` escreveu o tenant de novo, na mesma versão |
+| `kanri.tenant.removed.v1` | tombstone (valor nulo) 90 dias depois do encerramento |
+| `kanri.registry.checkpointed.v1` | o batimento, a cada 30 s: chave `_checkpoint`, com a contagem de tenants e o digest das versões publicadas |
+
+O tópico é compactado, com `min.compaction.lag.ms` de 1 hora e `delete.retention.ms` de 7 dias, para um consumidor lento ainda ver o tombstone.
+
+### Em `kanri.audit.v1`
+
+Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1`. Ele vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. Quando um operador da Kumi age sobre um tenant de cliente, o fato leva o bloco `operator` com `sub`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou. Nunca leva e-mail nem telefone. Ações: `tenant.created`, `tenant.activated`, `tenant.suspended`, `tenant.reactivated`, `tenant.contract_changed`, `tenant.close_requested`, `tenant.closed`, `tenant.removed`, `tenant.republished`, `plan.created` e `plan.version_created`.
+
+Os laços do `worker` agem como `system` `kanri`.
+
+## API
+
+Todas as rotas ficam sob `/kanri/v1`. Cada rota exige exatamente um escopo, e toda escrita exige `Idempotency-Key`.
+
+| Rota | Escopo | Quem |
+|---|---|---|
+| `POST /kanri/v1/plans`, `POST /kanri/v1/plans/{plan_id}/versions` | `kanri:plans:write` | operador |
+| `GET /kanri/v1/plans`, `GET /kanri/v1/plans/{plan_id}` | `kanri:plans:read` | operador |
+| `POST /kanri/v1/tenants`, `PUT /kanri/v1/tenants/{tenant_id}/contract` | `kanri:tenants:write` | operador |
+| `GET /kanri/v1/tenants`, `GET /kanri/v1/tenants/{tenant_id}` | `kanri:tenants:read` | operador |
+| `POST .../{tenant_id}/suspend`, `/reactivate`, `/close`, `/close/approve` | `kanri:tenants:lifecycle` | operador com MFA |
+| `POST /kanri/v1/registry/republish` | `kanri:registry:write` | operador |
+| `GET /kanri/v1/tenants/{tenant_id}/registry-file` | `kanri:licenses:read` | operador |
+| `GET /kanri/v1/tenant` | `kanri:tenant:read` | cliente, o próprio tenant |
+
+As rotas de operador só aceitam token do tenant de plataforma (`KANRI_PLATFORM_TENANT_ID`); um token de cliente recebe 403 `KANRI-0001`. A rota do cliente faz o inverso: o token do tenant de plataforma recebe 403 `KANRI-0008`. Suspender, reativar, pedir e aprovar encerramento exigem `mfa` no `amr` do token, ou 403 `KANRI-0003`.
+
+| Código | Quando |
+|---|---|
+| `KANRI-0001` | token que não é do tenant de plataforma numa rota de operador |
+| `KANRI-0002` | transição inválida para o estado atual (409) |
+| `KANRI-0003` | falta MFA (403) |
+| `KANRI-0004` | pedido de encerramento ausente, vencido ou aprovado pelo mesmo operador (409) |
+| `KANRI-0005` | tenant não existe (404) |
+| `KANRI-0006`, `KANRI-0007` | plano não existe (404), plano já existe (409) |
+| `KANRI-0008` | token do tenant de plataforma numa rota de cliente (403) |
+
+O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo da página do console e marcas (`platform_only`, `step_up`). O Kagi monta o catálogo de escopos a partir dele (ADR 32). Todo escopo de rota de operador é `platform_only`, e `kanri:tenants:lifecycle` também é `step_up`.
+
+## Dependências
+
+| Serviço | Direção | Para quê |
+|---|---|---|
+| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com client credentials e escopo `kagi:tenants:write`; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
+| Postgres | Kanri usa | estado do Kanri; `DATABASE_MIGRATION_URL` opcional para as migrações |
+| Kafka | Kanri publica | `kanri.tenant.v1` e `kanri.audit.v1` |
+| Kura, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |
+| [Mado](/arquitetura/mado/visao-geral) | chama | o console opera o Kanri com o token da pessoa: tenants, planos e registro; o cliente vê o contrato por `GET /kanri/v1/tenant` |
+| Kiroku | lê | os fatos de `kanri.audit.v1` |
+
+Os produtos nunca chamam o Kanri por tenant. Se o Kanri sair do ar, os produtos seguem com o último estado que têm, e a prontidão deles não cai por isso.
+
+## Configuração principal
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `DATABASE_URL` | obrigatória | Postgres do Kanri |
+| `KANRI_PLATFORM_TENANT_ID` | obrigatória | `tid` dos operadores da Kumi |
+| `KAFKA_BROKERS` | obrigatória no `worker` | brokers |
+| `KANRI_TOPIC` | `kanri.tenant.v1` | tópico do registro |
+| `KANRI_TOPIC_REPLICATION` | `3` | replicação na criação do tópico |
+| `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_CLIENT_SECRET`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | audiência `kagi`, timeout `5s` | cliente do Kagi; o segredo só vem do ambiente |
+| `AUTH_*` | | verificação do token (`kumi-auth`) |
+| `API_DOCS_MODE` | `public` | `public`, `protected` ou `off` |
+
+<CardGroup cols={2}>
+  <Card title="Onboarding de tenant" href="/arquitetura/kanri/fluxos/onboarding-de-tenant">
+    Da criação do tenant ao primeiro login das pessoas.
+  </Card>
+  <Card title="Licenciamento" href="/arquitetura/kanri/fluxos/licenciamento">
+    Planos, cotas, produtos contratados e a licença assinada.
+  </Card>
+  <Card title="Tenants e produtos" href="/arquitetura/kanri/conceitos/tenants-e-produtos">
+    Tenant, plano, contrato e o isolamento por RLS.
+  </Card>
+  <Card title="Como os serviços se conectam" href="/visao-geral/como-se-conectam">
+    O lugar do Kanri entre os outros serviços.
+  </Card>
+</CardGroup>
+
+## ADRs
+
+- [09: O plano de controle](https://github.com/kumi-blocks/architecture/blob/develop/adr/09-plano-de-controle.md)
+- [13: Kanri e o registro de tenants nos produtos](https://github.com/kumi-blocks/architecture/blob/develop/adr/13-kanri-e-registro-de-tenants.md)
+- [21: Fim do Hashira: tenants pelo Kanri e RLS nos produtos](https://github.com/kumi-blocks/architecture/blob/develop/adr/21-fim-do-hashira-tenants-pelo-kanri-e-rls-nos-produtos.md)
+- [23: Kiroku, a trilha de auditoria do cliente](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md)
+- [32: Escopos, profiles e áreas do console](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md)

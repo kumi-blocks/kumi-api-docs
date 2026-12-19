@@ -1,0 +1,163 @@
+---
+title: "Autenticação nas APIs (kumi-auth)"
+description: "Como cada serviço verifica o access token sem chamar o emissor e monta a política de escopos a partir do OpenAPI gerado do próprio código."
+---
+
+Todo serviço da Kumi autentica e autoriza uma requisição do mesmo jeito, com a biblioteca `kumi-auth`. O Kagi emite o access token. Cada produto o verifica sozinho, em memória, e decide se a rota é permitida pelo escopo do token.
+
+Três decisões moldam o desenho:
+
+- **A borda não abre o token.** O gateway faz TLS, prefixo e proteção de transporte. O produto é o dono único de toda validação de acesso, para que o mesmo código valha no SaaS e no BYOC, com ou sem gateway ([ADR 01](https://github.com/kumi-blocks/architecture/blob/develop/adr/01-borda.md) e [ADR 02](https://github.com/kumi-blocks/architecture/blob/develop/adr/02-validacao-unica.md)).
+- **Verificação local.** O serviço guarda o JWKS em cache e confere a assinatura em memória, sem chamar o emissor por requisição. O access token dura 5 minutos, e uma chave girada ou um token revogado passa a valer por evento ([ADR 03](https://github.com/kumi-blocks/architecture/blob/develop/adr/03-seguranca-do-token.md)).
+- **O contrato é a fonte dos escopos.** A política de escopos sai do OpenAPI gerado do código, não de uma tabela escrita à mão ([ADR 10](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md)).
+
+## O que o middleware faz em cada requisição
+
+```mermaid
+flowchart TD
+  req["Requisição"] --> tok["Token: assinatura, claims e tipo"]
+  tok -->|"inválido"| e1["401 KUMI-0002"]
+  tok -->|"JWKS sem chaves"| e2["503 KUMI-0015"]
+  tok --> dpop["Token vinculado a DPoP: confere a prova"]
+  dpop -->|"prova inválida ou repetida"| e1
+  dpop --> pol["RoutePolicy: o escopo da rota está no token?"]
+  pol -->|"falta escopo ou rota sem política"| e3["403 KUMI-0004"]
+  pol --> money["Rota de dinheiro: DPoP e MFA"]
+  money -->|"sem DPoP ou sem MFA"| e1
+  money --> ten["kumi-tenancy: tenant admitido?"]
+  ten -->|"não"| e4["401 KUMI-0013"]
+  ten --> rl["kumi-ratelimit"]
+  rl -->|"acima do limite"| e5["429 KUMI-0012"]
+  rl --> ok["Handler"]
+```
+
+A ordem é fixa: token (e a prova DPoP, quando o token é vinculado), escopo da rota, tenant e rate limit. O middleware precisa rodar dentro do `ServeMux`, porque lê o padrão da rota em `r.Pattern`, como `POST /v1/transactions`.
+
+### O token
+
+Há um só formato de token: o access token emitido pelo Kagi, assinado com `ES256`. Não há perfil para token de outro emissor, porque o IdP do cliente entra por federação no emissor da Kumi.
+
+| Verificação | Regra |
+|---|---|
+| Algoritmo | só `ES256`. `EdDSA`, `none`, `HS*` e `RS*` são recusados antes de olhar a chave |
+| Cabeçalho `typ` | `at+jwt` (RFC 9068). Um id token assinado pela mesma chave não passa como access token |
+| `kid` | obrigatório e opaco: precisa existir no JWKS. Uma chave só assina todos os tenants |
+| `iss` e `aud` | `iss` igual a `AUTH_ISSUER` e `aud` contendo `AUTH_AUDIENCE` |
+| `exp` e `iat` | obrigatórios. A revogação depende do `iat` |
+| `tid` | obrigatório e um UUID. É o tenant da requisição |
+| Folga de relógio | `AUTH_LEEWAY`, padrão `30s`, máximo `5m` |
+
+Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app) e `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi).
+
+### O JWKS e a rotação de chave
+
+O `RemoteKeySet` busca o JWKS na primeira requisição, de novo a cada `AUTH_JWKS_REFRESH_EVERY` (padrão `10m`) e quando chega um `kid` desconhecido, no máximo uma vez a cada `AUTH_JWKS_MIN_REFRESH_WAIT` (padrão `30s`). Se a busca falha, as chaves anteriores continuam valendo. Sem nenhuma chave obtida, a resposta é `503 KUMI-0015`.
+
+Quando o Kagi gira a chave, publica `kagi.key.rotated.v1` no tópico `kagi.key.v1`. O pacote `rotation` do `kumi-auth` tem um watcher que cada réplica roda, sem consumer group, para buscar o JWKS de novo na hora. O cache só é trocado quando a busca termina, então a verificação não espera o emissor.
+
+### A revogação
+
+Para um token valer menos que os 5 minutos, o Kagi publica `kagi.access.revoked.v1` no tópico `kagi.access.v1` quando desativa um app ou usuário, reseta o MFA ou suspende o tenant. O pacote `revocation` mantém as revogações em memória: um token cujo `iat` é anterior ao `not_before` da revogação é recusado com `401 KUMI-0002`. A revogação vale para um `sub`, um `client_id` ou o tenant inteiro. Cada entrada some depois de `AUTH_REVOCATION_LOOKBACK` (padrão `20m`), quando todo token anterior já expirou.
+
+A réplica só fica pronta depois de ler o tópico até o ponto em que ele estava na partida (`watcher.Ready`), para não receber tráfego antes de conhecer as revogações.
+
+### Dinheiro: DPoP e MFA
+
+Um escopo de dinheiro (`kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write` são o piso em `auth.MoneyPermissions`; o serviço soma os marcados como `money` no próprio contrato) só aceita token vinculado a uma chave DPoP (`cnf.jkt`, RFC 9449). A requisição manda `Authorization: DPoP <token>` e uma prova válida no header `DPoP`. A prova confere método, URL, hash do token, janela de tempo e `jti`, e cada prova só vale uma vez por réplica. Para um token de pessoa, o `amr` precisa trazer `mfa`, a menos que o token venha com `kumi_mfa: optional`. Token de app não tem segundo fator, e a ausência do `amr` sozinha nunca dispensa o DPoP.
+
+## Da definição da rota ao `RoutePolicy`
+
+O serviço declara cada operação em Go, com huma, e o contrato OpenAPI sai do código. O mesmo `ExportSpec()` alimenta o subcomando `openapi` do binário, o Swagger UI e o `kumi-auth`.
+
+```mermaid
+flowchart LR
+  code["huma.Register com Security: um escopo"] --> spec["ExportSpec: OpenAPI gerado do código"]
+  spec --> snap["Snapshot commitado e teste de drift"]
+  spec --> pol["auth.NewRoutePolicyFromOpenAPI"]
+  spec --> docs["Swagger UI do serviço"]
+  pol --> mw["auth.NewMiddleware"]
+  mw --> mux["ServeMux: r.Pattern"]
+```
+
+`auth.NewRoutePolicyFromOpenAPI(spec, "bearerAuth")` lê o contrato (JSON ou YAML) e monta, para cada operação, uma entrada `"MÉTODO /path"` que bate com o `r.Pattern` do `ServeMux`. Uma operação do contrato tem esta forma (trecho do contrato do Kiroku):
+
+```yaml
+/kiroku/v1/entries:
+  get:
+    operationId: listEntries
+    security:
+      - bearerAuth:
+          - kiroku:audit:read
+    x-kumi-audit: sensitive
+    x-kumi-surface: query
+```
+
+O que a política guarda de cada operação:
+
+| Dado do contrato | Uso |
+|---|---|
+| `security` com `bearerAuth` e **um** escopo | a permissão exigida. Sem curinga: o token precisa trazer o escopo exato |
+| `operationId` | vai no registro de acesso como `route` ([ADR 23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md)) |
+| `x-kumi-audit: sensitive` | marca a leitura como sensível para a trilha de auditoria |
+| `x-kumi-surface` | não é lido pelo `kumi-auth`. É a superfície CQRS da operação, `query` ou `write` |
+
+### Um escopo por operação
+
+Toda operação precisa nomear **exatamente um** escopo do esquema, na própria `security` ou na `security` do documento. Operação sem escopo, com mais de um, ou com escopo malformado faz a partida do serviço falhar, e não a requisição. O escopo é `recurso:ação` em minúsculas, com o recurso podendo ter partes, como `kura:transactions:write`. Um produto com rotas de dinheiro documentadas sob outro esquema (o Kura usa `dpopAuth`) passa o nome dele como esquema extra.
+
+Em tempo de requisição, uma rota que não está na política responde `403`. Os padrões marcados como "só autenticado" (`authenticatedOnly`) exigem apenas um token válido, o que serve para o 404 genérico.
+
+### `x-kumi-audit`
+
+O único valor aceito é `sensitive`. Outro valor reprova o contrato. Ele marca uma leitura que devolve dado sensível (titular, saldo, extrato, a própria trilha). O pacote `accessaudit` decide, em memória, se uma requisição autenticada vai para a trilha do cliente: negações sempre, escritas bem-sucedidas nunca (o fato de domínio delas já chega à trilha), leituras bem-sucedidas pela política do tenant (`sensitive`, `all` ou `none`, padrão `sensitive`). O serviço liga o registro com `auth.WithAccessAudit`.
+
+### `x-kumi-surface`
+
+Cada operação declara `query` ou `write`, a divisão CQRS da API. No Kura e no Kiroku, todo `GET` é `query` e o resto é `write` (o Kiroku tem um teste de contrato que confere isso). A superfície permite expor só parte da API em um processo: o Kura escolhe o que servir por `KURA_API_SURFACES` (`write`, `query` ou os dois). O `kumi-auth` ignora a extensão, porque ela serve ao roteamento e à implantação, não à autorização.
+
+<Note>
+O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, rótulos e marcas como `money`) é do catálogo de escopos do [ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). O `NewRoutePolicyFromOpenAPI` de hoje ainda não o lê: ele lê só `security`, `operationId` e `x-kumi-audit`. As rotas de dinheiro vêm da lista `MoneyPermissions` mais os escopos que o serviço marca com `WithMoneyPermissions`.
+</Note>
+
+### Quando o serviço não usa o OpenAPI
+
+O Kura, o Nagare, o Kiroku e o Kanri montam a política do OpenAPI. O Kagi monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para permissão, e passa os `operationId` com `policy.WithOperations`.
+
+## Respostas de erro
+
+Toda recusa é `application/problem+json` com o código do [catálogo de erros](/arquitetura/libs/conceitos/erros).
+
+| Caso | Resposta |
+|---|---|
+| Sem `Authorization: Bearer`, token malformado, assinatura ou algoritmo inválidos, `kid` desconhecido, expirado, `iss` ou `aud` errados, sem `tid`, token revogado | 401 `KUMI-0002`, `WWW-Authenticate: Bearer error="invalid_token"` |
+| Token vinculado sem prova, prova inválida, repetida ou de outra URL | 401 `KUMI-0002`, `WWW-Authenticate: DPoP error="invalid_dpop_proof", algs="ES256"` |
+| Rota de dinheiro com token portador | 401 `KUMI-0002`, `WWW-Authenticate: DPoP error="invalid_token", algs="ES256"` |
+| Rota de dinheiro com token de pessoa sem MFA | 401 `KUMI-0002`, `WWW-Authenticate: DPoP error="insufficient_user_authentication", algs="ES256"` |
+| Falta o escopo, ou a rota não tem política | 403 `KUMI-0004`, `WWW-Authenticate: Bearer error="insufficient_scope"` |
+| Tenant do `tid` não admitido | 401 `KUMI-0013` (do `kumi-tenancy`) |
+| JWKS indisponível | 503 `KUMI-0015` |
+| Acima do rate limit do plano | 429 `KUMI-0012`, com `Retry-After` (do `kumi-ratelimit`) |
+
+## Configuração
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `AUTH_JWKS_URL` | | obrigatória: endereço do JWKS do emissor |
+| `AUTH_ISSUER` | | obrigatória |
+| `AUTH_AUDIENCE` | | obrigatória: a `aud` do produto |
+| `AUTH_LEEWAY` | `30s` | folga de relógio |
+| `AUTH_JWKS_REFRESH_EVERY` | `10m` | idade máxima do cache do JWKS |
+| `AUTH_JWKS_MIN_REFRESH_WAIT` | `30s` | intervalo mínimo entre buscas por `kid` desconhecido |
+| `AUTH_DPOP_ORIGINS` | | origens públicas aceitas no `htu` da prova. Sem ela, vale o `Host` da requisição |
+| `AUTH_DPOP_WINDOW` | `60s` | distância máxima do `iat` da prova ao relógio |
+| `AUTH_REVOCATION_BROKERS` | | liga o watcher de revogação |
+| `AUTH_REVOCATION_TOPIC` | `kagi.access.v1` | tópico das revogações |
+| `AUTH_REVOCATION_LOOKBACK` | `20m` | quanto o watcher relê ao subir e quanto cada revogação fica guardada |
+
+## Onde está no código
+
+- Verificação, escopos, política, DPoP e middleware HTTP: [`kumi-auth/go/auth`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/go/auth)
+- Interceptors gRPC: [`grpcauth`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/go/grpcauth)
+- Rotação e revogação por evento: [`rotation`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/go/rotation) e [`revocation`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/go/revocation)
+- Decisão de registrar o acesso: [`accessaudit`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/go/accessaudit)
+- Casos de teste como dados, para qualquer implementação: [`conformance/tokens.yaml`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth/conformance)

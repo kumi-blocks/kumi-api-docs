@@ -1,0 +1,228 @@
+---
+title: "Licenciamento"
+description: "Planos, cotas, produtos contratados e a licença assinada: como o contrato de um cliente vira regra nos produtos, no SaaS e no BYOC."
+---
+
+Três coisas diferentes costumam ser chamadas de "licença". Elas têm donos, formatos e momentos de verificação distintos.
+
+| | O que é | Quem guarda | Como chega ao produto | Como o produto usa |
+|---|---|---|---|---|
+| **Plano** | catálogo de versões imutáveis, com limites por produto | Kanri (`plans`, `plan_versions`) | não chega: o Kanri resolve antes | só indiretamente |
+| **Contrato** | o plano e a versão de um tenant, mais exceções negociadas | Kanri (`tenants`) | registro `kanri.tenant.v1` ou arquivo `tenants.json` | admite o tenant e conhece seus produtos |
+| **Licença** | arquivo assinado que diz o que uma instalação pode usar e até quando | quem emite (`tools/kumi-license`) | Secret montado em `license.jwt` | `kumi-license` verifica sem rede |
+
+O primeiro e o segundo são **por tenant** e vêm do Kanri. O terceiro é **por instalação** e é assinado fora do Kanri.
+
+## Planos e cotas
+
+Um plano tem um id legível (`^[a-z][a-z0-9-]{1,62}$`, como `starter` ou `growth-2027`) e um nome. O que ele contém vive em **versões**: `POST /kanri/v1/plans/{plan_id}/versions` cria a próxima, numerada a partir de 1. Uma versão não muda depois de criada; mudar um plano é publicar outra versão. Um contrato aponta para uma versão fixa, então nenhum cliente é afetado por uma versão nova que não escolheu.
+
+Cada versão lista os termos por produto, sem preço:
+
+```json
+{
+  "products": {
+    "kura": {
+      "rate": { "rps": 100, "burst": 200 },
+      "resource_limits": { "ledgers": 10 },
+      "meters": [
+        { "name": "transactions", "included": 100000, "period": "month", "quota_policy": "soft" }
+      ]
+    }
+  }
+}
+```
+
+| Campo | Regra |
+|---|---|
+| nome do produto | `^[a-z][a-z0-9]{1,30}$`; ao menos um produto por versão |
+| `rate` | opcional; `rps` maior que 0 e `burst` ao menos 1 |
+| `resource_limits` | mapa de nome para inteiro maior ou igual a 0 |
+| `meters` | cada um com `name`, `included` (maior ou igual a 0), `period` (só `month`) e `quota_policy` (`soft` ou `hard`) |
+
+### O que cada campo faz hoje
+
+<Warning>
+O contrato carrega mais campos do que os produtos aplicam hoje. Esta tabela separa o que é regra em vigor do que é só dado guardado.
+</Warning>
+
+| Campo | Onde vai | Estado no código |
+|---|---|---|
+| Estado do tenant e produto contratado | registro em memória de cada produto | **Aplicado.** O `Gate` da `kumi-tenancy` recusa tenant que não está `active` (401 `KUMI-0013`) e produto fora do mapa (403 `KUMI-0003`) |
+| `rate` | `products.<produto>.rate` no registro | **Carregado, não aplicado.** Kura, Nagare e Kiroku limitam com o padrão da instalação (`RATELIMIT_DEFAULT_*`), igual para todo tenant. A `kumi-ratelimit` aceita uma política por tenant, mas os produtos não a ligam ao registro |
+| `resource_limits` | `products.<produto>.resource_limits` no registro | **Carregado, não aplicado.** Nenhum produto lê o campo |
+| `usage_blocked` | `products.<produto>.usage_blocked` no registro | O `Gate` recusa com 403 `KUMI-0016` quando é verdadeiro, mas o Kanri **nunca** o marca: sai sempre falso |
+| `meters` e `quota_policy` | ficam só no Kanri | **Guardados, sem uso.** Não entram no registro nem há medição de uso no Kanri |
+
+Ou seja: hoje o plano decide **quais produtos** o tenant tem e carrega os limites para o dia em que os produtos os aplicarem. A cota de volume e o bloqueio por uso (ADR 04, seções 4 e 5) ainda não existem no código.
+
+## Do plano ao registro
+
+O contrato de um tenant é `{plan_id, plan_version}` mais `overrides` opcionais por produto. O Kanri resolve tudo em **entitlements** e grava o resultado na linha do tenant; o registro sai dali, sem juntar com o catálogo na hora de publicar.
+
+```mermaid
+flowchart LR
+    plan["Versão do plano: produtos, rate, limites, meters"]
+    over["Overrides do tenant: rate e limites por produto"]
+    res["Resolução no Kanri"]
+    inc["Produtos incluídos: nagare e kiroku"]
+    ent["Entitlements: o mapa products"]
+    rec["Record em kanri.tenant.v1"]
+    meters["Meters: ficam no Kanri"]
+
+    plan --> res
+    over --> res
+    inc --> res
+    plan --> meters
+    res --> ent
+    ent --> rec
+```
+
+Regras da resolução (`ResolveEntitlements`):
+
+- um `rate` em `overrides` substitui o `rate` do plano, e cada entrada de `resource_limits` em `overrides` substitui a de mesmo nome do plano;
+- `overrides` só pode citar produtos que a versão do plano tem; senão, 400 `KUMI-0010`;
+- `nagare` e `kiroku` entram sempre que o tenant tem algum produto, mesmo que o plano não os liste, sem `rate` nem limites;
+- `meters` não vão para os entitlements.
+
+`PUT /kanri/v1/tenants/{tenant_id}/contract` troca o plano, a versão e as exceções (escopo `kanri:tenants:write`). O Kanri recalcula os entitlements e publica `kanri.tenant.entitlements_updated.v1` **só se o que os produtos veem mudou**. Se a lista de nomes de produtos mudou, o Kagi também é avisado. Um tenant encerrado não aceita troca de contrato (409 `KANRI-0002`).
+
+## Produtos contratados
+
+O mapa `products` do registro é a única fonte da pergunta "este tenant contratou o produto X?". Três consumidores a usam, todos sem chamar o Kanri:
+
+| Quem | O que faz com o mapa |
+|---|---|
+| `Gate` em cada produto | recusa a requisição se o produto não está no mapa (403 `KUMI-0003`) |
+| Kagi | recusa dar a uma pessoa ou app um escopo de produto que o tenant não contratou. Isso vale quando o estado veio do Kanri; o Kagi sempre aceita os escopos dele mesmo e do Kanri |
+| Nagare | só deixa assinar tipos de evento de produtos contratados, não lista tipos de produto sem contrato e descarta na ingestão os eventos desses produtos (ADR 25) |
+
+## A licença
+
+A licença é um arquivo assinado por instalação. Ela existe em todo cenário, inclusive no SaaS, e vale para Kura e Nagare: cada um verifica o arquivo sozinho, sem rede.
+
+### Formato
+
+Um JWS compacto, assinado com ES256 (ECDSA P-256 e SHA-256):
+
+- cabeçalho: `alg` `ES256`, `typ` `kumi-license+jwt` e `kid` igual ao thumbprint RFC 7638 da chave. Outro `alg` ou `typ` é recusado, o que impede um access token de passar por licença;
+- payload: `license_id`, `customer`, `deployment_id`, `products`, `plugins`, `not_before`, `expires_at`, `warn_days` (padrão 30) e, só como informação, `contracted_volume`.
+
+A chave de licença é **outra**, diferente da de tokens. As chaves públicas confiáveis ficam em `trusted_keys.json`, embutido no binário por `go:embed`: uma chave vinda do chart poderia ser trocada pelo cliente. O arquivo aceita várias chaves, para a rotação. Binários compilados com a tag `kumi_dev` aceitam ainda chaves extras de `LICENSE_DEV_TRUSTED_KEYS_FILE`; a imagem de release não tem a tag e ignora a variável.
+
+### Emissão
+
+A ferramenta interna `tools/kumi-license` emite, e não vai para o cliente. A chave privada **nunca** fica em arquivo aberto, repositório, variável de ambiente ou log. Ela chega à ferramenta por uma de duas fontes, só uma por vez:
+
+- `-key-stdin`: uma chave EC P-256 em PEM pela entrada padrão (hoje, cifrada em repouso e aberta por pipe);
+- a porta `kumi-keys` com `KEYS_PROVIDER=vault` (Vault ou OpenBao Transit) e o anel `kumi-license` (`LICENSE_SIGNING_RING`); `-kid` escolhe a versão do anel.
+
+| Comando | O que faz |
+|---|---|
+| `public-key` | imprime a entrada da chave pública para o `trusted_keys.json` |
+| `issue` | emite só a licença (SaaS, instalação dedicada) |
+| `issue-byoc` | grava `license.jwt` e `tenants.json` juntos, com permissão `0600` e sem sobrescrever |
+| `write-tenants` | grava só o `tenants.json`, sem chave: serve para suspender (`-tenant-status suspended`) ou reativar |
+| `verify` | confere assinatura e datas; **falha** com licença vencida ou ainda não válida, para ninguém entregar um arquivo que o produto recusa |
+
+Flags obrigatórias da licença: `-customer`, `-deployment-id`, `-products` e `-expires-at`. No BYOC, `-tenant-id` também é obrigatório e **precisa ser o mesmo em toda renovação**: é o `tid` dos dados e o `TENANCY_TENANT_ID` do Kagi. Um `tid` novo numa renovação deixaria os dados do cliente invisíveis para o RLS.
+
+### Do emissor ao produto
+
+```mermaid
+flowchart LR
+    contract["Contrato do cliente"]
+    cli["tools/kumi-license"]
+    key["Chave privada: stdin ou Vault Transit"]
+    pkg["license.jwt e tenants.json"]
+    secret["Secret kumi-license"]
+    mount["/etc/kumi/license/license.jwt"]
+    checker["kumi-license Checker no produto"]
+    trusted["trusted_keys.json embutido"]
+
+    contract --> cli
+    key --> cli
+    cli --> pkg
+    pkg --> secret
+    secret --> mount
+    mount --> checker
+    trusted --> checker
+```
+
+No BYOC, o pacote vai ao cliente por canal privado e o cliente o instala como um Secret do Kubernetes com os dois arquivos. O chart monta `license.jwt` em `/etc/kumi/license` (`LICENSE_FILE`) e, com `TENANCY_FEED=file`, o `tenants.json` em `/etc/kumi/tenancy`. Não há segredo no pacote: a licença é pública por natureza, e só a assinatura importa. A instalação de dev e a local usam a mesma forma, com uma licença emitida pela ferramenta.
+
+<Note>
+O ADR 04 prevê que o Kanri assine as licenças do SaaS pela porta `kumi-keys`, e o ADR 22 deixa isso para depois. No código de hoje o Kanri **não emite licença**: não há rota nem comando de emissão nele. A única emissão é a da ferramenta.
+</Note>
+
+### O `tenants.json`
+
+No BYOC não há tópico Kafka. O `tenants.json` é uma lista JSON de `registry.Record` com um registro, lida por `TENANCY_FEED=file`. A ferramenta o gera com o mesmo `tenant_id` da licença, `status` `active` (ou `suspended`, `closed`), os mesmos produtos da licença, cada um sem `rate` nem `resource_limits`, e `version` igual ao instante da emissão em segundos Unix. Antes de terminar, ela relê o arquivo pelo `registry.ReadFile`, então o que sai é aceito pela `kumi-tenancy`.
+
+O Kanri também consegue montar esse arquivo para um tenant que ele conhece: `GET /kanri/v1/tenants/{tenant_id}/registry-file` (escopo `kanri:licenses:read`) devolve o `Record` atual do tenant, com o plano e os limites resolvidos, no formato do tópico.
+
+### Verificação no produto
+
+```mermaid
+stateDiagram-v2
+    [*] --> Partida
+    Partida --> Recusado: arquivo ausente, assinatura ou kid inválidos, produto ou deployment errado, not_before futuro
+    Partida --> Ativa: licença válida
+    Ativa --> Expirando: faltam warn_days ou menos
+    Expirando --> Expirada: expires_at passou
+    Ativa --> Expirada: expires_at passou
+    Expirada --> Ativa: arquivo novo válido
+    Expirando --> Ativa: arquivo novo válido
+    Recusado --> [*]: o produto não sobe
+```
+
+O `Checker` da `kumi-license`:
+
+- **Na partida** lê `LICENSE_FILE`. Arquivo ausente, assinatura inválida, `kid` desconhecido, produto (`LICENSE_PRODUCT`) fora de `products`, `deployment_id` diferente de `LICENSE_DEPLOYMENT_ID` (quando configurado) ou `not_before` no futuro: o produto não sobe. Uma licença já vencida **sobe**, para o dinheiro continuar andando.
+- **A cada `LICENSE_CHECK_EVERY`** (padrão `1h`) relê o arquivo. O Secret montado se atualiza sem reinício. Um arquivo novo e válido substitui o anterior; um inválido é logado em `ERROR` e o último válido continua.
+- **Estados:** `active`, `expiring` a partir de `warn_days` antes do vencimento (log em `WARN`, sem tirar o produto de pronto) e `expired` a partir de `expires_at` (log em `ERROR`). Não há carência separada: o aviso faz esse papel.
+- **O que a licença vencida bloqueia:** só operações administrativas e upgrades, com 403 `KUMI-0017` `license_expired`. Hoje isso é a criação de ledger no Kura, a criação de assinatura de webhook no Nagare e o `migrate up` dos dois. **O caminho do dinheiro não passa pela licença**: nada é checado por requisição fora dessas rotas.
+- **Métrica:** `kumi.license.days_remaining` (`kumi_license_days_remaining` no Prometheus), negativa depois do vencimento.
+
+O relógio é o do sistema, sem anti-adulteração. Quem garante o cumprimento é o contrato: a licença evita uso por engano e dá ao suporte um fato verificável.
+
+### Rotação e revogação
+
+- **Rotação:** uma chave nova entra em `trusted_keys.json` numa release **antes** de assinar qualquer licença. Enquanto algum cliente roda uma release sem ela, a emissão continua com a chave antiga (`-kid` escolhe). A antiga só sai depois que a última licença assinada com ela vencer ou for reemitida. Uma licença assinada com chave que a release do cliente não conhece é recusada na próxima partida.
+- **Revogação:** não há revogação de uma licença só. O que limita uma licença é o `expires_at` e o `deployment_id`. Uma chave comprometida sai numa release, e as licenças são reemitidas com a chave nova **antes** dela.
+
+## Os três cenários
+
+| | SaaS | BYOC |
+|---|---|---|
+| Registro de tenants | tópico `kanri.tenant.v1` (`TENANCY_FEED=kafka`) | `tenants.json` (`TENANCY_FEED=file`) |
+| Limites de plano | no registro, com os campos acima | sem plano: produtos sem `rate` nem limites |
+| Licença | Secret `kumi-license`, emitida pela ferramenta | Secret `kumi-license`, emitido pela ferramenta e entregue ao cliente |
+| Suspensão | `POST .../suspend` no Kanri | troca do `tenants.json` (`write-tenants -tenant-status suspended`) |
+
+Detalhes de instalação do BYOC estão em [implantação BYOC](/implantacao/byoc).
+
+## No código
+
+| O quê | Onde |
+|---|---|
+| Catálogo de planos | `internal/commercial` no [Kanri](https://github.com/kumi-blocks/kanri/tree/develop/internal/commercial) |
+| Resolução de entitlements | `internal/commercial/domain/plan.go` |
+| Registro e `Gate` | [`libs/kumi-tenancy/go/registry`](https://github.com/kumi-blocks/libs/tree/develop/kumi-tenancy/go/registry) |
+| Formato, verificação e `Checker` | [`libs/kumi-license/go/license`](https://github.com/kumi-blocks/libs/tree/develop/kumi-license/go/license) |
+| Emissão | [`tools/kumi-license`](https://github.com/kumi-blocks/tools/tree/develop/kumi-license) |
+
+## ADRs
+
+- [04: Planos, cotas, rate limit, medição de uso e licença](https://github.com/kumi-blocks/architecture/blob/develop/adr/04-planos-cotas-licenca.md)
+- [22: Chave de assinatura da licença e pacote do BYOC](https://github.com/kumi-blocks/architecture/blob/develop/adr/22-chave-da-licenca-e-pacote-do-byoc.md)
+- [25: Correções do Kiroku: revogação, ator de app, produto contratado e rota](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md)
+
+<CardGroup cols={2}>
+  <Card title="Tenants e produtos" href="/arquitetura/kanri/conceitos/tenants-e-produtos">
+    O modelo de tenant, contrato e RLS.
+  </Card>
+  <Card title="Kanri: visão geral" href="/arquitetura/kanri/visao-geral">
+    O plano de controle por dentro.
+  </Card>
+</CardGroup>

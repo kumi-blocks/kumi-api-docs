@@ -1,0 +1,151 @@
+---
+title: "Eventos e webhooks"
+description: "O caminho de um evento, do produto que o emite até o endpoint do cliente receber um webhook assinado."
+---
+
+Um evento percorre cinco etapas: o produto grava o fato e uma linha de outbox na mesma transação, o relay do produto publica no Kafka, o Nagare grava o evento e cria as entregas, o worker `dispatch` assina e envia, e o endpoint do cliente responde. Cada etapa é pelo menos uma vez, então o mesmo evento pode chegar mais de uma vez com o mesmo `webhook-id`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Produto, por exemplo o Kura
+    participant OB as Outbox do produto
+    participant R as Relay do produto
+    participant K as Kafka
+    participant I as Nagare ingest
+    participant DB as Postgres do Nagare
+    participant D as Nagare dispatch
+    participant C as Endpoint do cliente
+
+    P->>OB: grava o fato e a linha do outbox na mesma transação
+    R->>OB: lê as linhas pendentes
+    R->>K: publica com os headers ce e a chave tenant:agregado
+    R->>OB: marca a linha como publicada
+    K->>I: entrega o registro ao grupo platform-nagare-ingest
+    I->>I: confere o catálogo e os produtos contratados do tenant
+    I->>DB: grava o evento com o seq do tenant
+    I->>DB: cria uma entrega por assinatura que recebe o tipo
+    I->>K: confirma o offset
+    loop a cada 1 s por tenant
+        D->>DB: pega as entregas vencidas com lease de 30 s
+        D->>D: decifra os segredos ativos e assina o corpo
+        D->>C: POST com webhook-id, webhook-timestamp e webhook-signature
+        C-->>D: 2xx, ou qualquer outra resposta
+        D->>DB: grava a tentativa e o novo estado da entrega
+    end
+```
+
+## 1. O produto grava o fato e o outbox
+
+O comando do produto escreve o recurso e, na mesma transação, uma linha no `outbox` com o tipo (`<produto>.<agregado>.<fato>.v<N>`), o tópico, o payload (o estado completo do recurso, o mesmo do `GET` do produto), a versão do agregado e os headers do ator. É o que o Kura faz em `outbox.Write` nos adaptadores do `ledger`. Não existe publicação direta no Kafka para fatos de domínio: se a transação desfaz, o evento não existe (ADR 08, seção 4).
+
+## 2. O relay publica no Kafka
+
+O relay da `kumi-events` roda um laço por tenant, a cada 1 s, com um advisory lock para só uma réplica publicar cada outbox por vez.
+
+- Lê as linhas pendentes mais antigas (lote de 100) e publica uma por chave por vez, em ordem de `aggregate_version`. Assim uma falha nunca deixa uma mudança mais nova do mesmo agregado passar na frente.
+- Recusa um `type` fora do formato `<produto>.<agregado>.<fato>.v<N>` ou de outro produto que não o do `source` (`/kura`). A linha falha como qualquer falha de publicação.
+- Monta o registro em CloudEvents modo binário: headers `ce_specversion`, `ce_id`, `ce_source`, `ce_type`, `ce_time`, `ce_subject`, `ce_dataschema`, `ce_tenantid`, `ce_aggregatetype`, `ce_aggregateversion` e, quando houver ator, `ce_actorid` e `ce_actortype`. A chave do registro é `<tenant_id>:<aggregate_id>`.
+- O produtor liga `acks=all` e idempotência.
+- Depois de 20 falhas (`MaxAttempts`) a linha vai para quarentena e libera a chave. Volta com `kumi-events outbox requeue`. As linhas publicadas há mais de 7 dias são apagadas pelo relay.
+
+O mesmo mecanismo vale para todo produto que publica. O Nagare usa o relay só para os próprios fatos de auditoria (veja a [visão geral](/arquitetura/nagare/visao-geral)).
+
+## 3. O Nagare ingere
+
+O worker `ingest` é um consumidor da lib no grupo `platform-nagare-ingest`. O tenant vem só do `ce_tenantid` do envelope, sem consulta ao registro: um evento escrito antes de uma suspensão ainda é processado (ADR 21). O caso de uso `IngestEvent` decide:
+
+| Situação | O que acontece |
+|---|---|
+| O tipo não está no catálogo do Nagare | Ignorado, o offset é confirmado |
+| `data` não é JSON | Erro permanente: vai direto para `platform-nagare-ingest.dlq` |
+| O registro de tenants ainda não conhece o tenant | Erro comum: o consumidor tenta de novo na memória, 5 vezes, e depois manda para a DLQ do grupo |
+| O produto do tipo não é contratado pelo tenant | O evento é descartado: nem é guardado nem entregue |
+| Caso contrário | Grava o evento e cria as entregas, em uma transação |
+
+Dentro da transação:
+
+1. Trava a linha do contador do tenant (`event_counters`) e insere o evento com `seq = último + 1`. Se o `id` já existe, nada é inserido e o contador não avança, então o `seq` não tem buracos e segue a ordem de commit.
+2. Lista as assinaturas que não estão `disabled` e já existiam na hora do evento (`created_at <= time`).
+3. Para cada uma cujo filtro casa com o tipo, insere uma entrega `pending` com `next_attempt_at = agora` e validade de 72 h. A chave `(assinatura, evento, tenant)` é única, então ler o mesmo evento de novo não cria nada.
+
+Uma assinatura `paused` continua recebendo entregas novas: elas esperam. Uma assinatura criada depois do evento nunca o recebe por aqui; para isso existe o `recover` (veja [entrega e reentrega](/arquitetura/nagare/conceitos/entrega-e-reentrega)).
+
+<Note>
+O mesmo registro em `events` alimenta a leitura por cursor. Quem lê `GET /nagare/v1/events` e quem recebe o webhook enxergam o mesmo evento, com o mesmo `id`, e deduplicam por ele.
+</Note>
+
+## 4. O dispatch assina e envia
+
+O worker `dispatch` roda um laço por tenant, a cada 1 s, com até 10 lotes seguidos por rodada enquanto houver entregas.
+
+**Pegar as entregas.** Uma transação trava, por advisory lock, o despacho do tenant (só um dispatcher pega entregas do tenant por vez) e escolhe as entregas `pending` que:
+
+- já venceram (`next_attempt_at <= agora`) e não passaram da validade;
+- não estão com lease ativo;
+- pertencem a uma assinatura `active` com o circuito fechado.
+
+Cada assinatura tem no máximo 4 entregas em voo (`NAGARE_MAX_IN_FLIGHT`), e 1 enquanto o endpoint falha seguidamente. O processo tem no máximo 32 envios ao mesmo tempo (`NAGARE_DISPATCH_CONCURRENCY`). Cada entrega pega recebe um lease de 30 s (`NAGARE_LEASE`).
+
+**Enviar fora de transação.** Com o lease, o worker decifra os segredos ativos da assinatura pela porta de chaves, monta o corpo e assina. Se não consegue decifrar, a tentativa conta como falha na agenda de retentativa, mas não mexe no circuito do endpoint.
+
+**O pedido.** Um `POST` na URL da assinatura:
+
+| Header | Valor |
+|---|---|
+| `content-type` | `application/cloudevents+json` |
+| `webhook-id` | O id do evento. O mesmo em toda tentativa, replay e reentrega |
+| `webhook-timestamp` | Segundos Unix da tentativa (muda a cada tentativa) |
+| `webhook-signature` | `v1,<base64 do HMAC-SHA256>`; duas assinaturas separadas por espaço enquanto uma rotação de segredo se sobrepõe |
+| `user-agent` | `kumi-nagare/<versão>` |
+
+O corpo é o CloudEvent estruturado, só com os atributos públicos. Exemplo ilustrativo:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "01924c1e-7a3b-7c11-9f0e-5d2a8b6c4e10",
+  "source": "/kura",
+  "type": "kura.hold.created.v1",
+  "subject": "01924c1e-6f00-7a00-8000-0a1b2c3d4e5f",
+  "time": "2026-12-18T14:03:21.482Z",
+  "datacontenttype": "application/json",
+  "data": { "id": "01924c1e-6f00-7a00-8000-0a1b2c3d4e5f", "version": 1 }
+}
+```
+
+`tenantid`, `aggregate*`, `actor*` e `dataschema` não saem: o tenant é o do token de quem assinou, e o ator é dado interno. O `data` é o estado completo do recurso, com a `version`; o cliente descarta o mais velho, porque a ordem entre eventos não é garantida.
+
+**Destino.** A URL passa pela política de egress na criação, na edição e de novo na conexão de cada envio: só `https`, sem usuário na URL, sem fragmento, porta 443 ou de 1024 a 65535, e o endereço resolvido não pode estar em faixa privada, de loopback, link-local ou reservada. O cliente HTTP não usa proxy, não segue redirecionamento (um `3xx` é falha) e tem timeout de 10 s (`NAGARE_SEND_TIMEOUT`).
+
+## 5. O endpoint responde
+
+Qualquer `2xx` confirma a entrega. Qualquer outra resposta, um timeout, um erro de rede ou um redirecionamento é falha. O worker grava a tentativa e o novo estado em uma transação própria; só grava se o lease ainda for o dele. As regras de retentativa, o circuito e o desligamento automático estão em [entrega e reentrega](/arquitetura/nagare/conceitos/entrega-e-reentrega).
+
+Se o worker morre entre o envio e o registro, o lease expira em 30 s e outro worker envia de novo, com o mesmo `webhook-id`. Por isso o endpoint precisa deduplicar por `webhook-id`.
+
+## O que o fluxo garante
+
+| Garantia | Como |
+|---|---|
+| O fato e o evento nascem juntos | Outbox na transação do produto |
+| Pelo menos uma vez, de ponta a ponta | Relay, commit depois do efeito no consumidor e retentativa no dispatch |
+| Sem evento duplicado no Nagare | `id` único por tenant em `events` e `(assinatura, evento)` único em `deliveries` |
+| Isolamento entre tenants | O tenant vem do envelope e o RLS recusa qualquer mistura |
+| Sem ordem entre eventos | Há ordem por agregado no Kafka, mas as entregas rodam em paralelo e as falhas voltam depois: use a `version` do recurso |
+
+## No código
+
+- Relay e envelope: [`kumi-events/go/relay`](https://github.com/kumi-blocks/libs/tree/develop/kumi-events/go/relay) e [`cloudevent`](https://github.com/kumi-blocks/libs/tree/develop/kumi-events/go/cloudevent).
+- Consumidor: [`kumi-events/go/consumer`](https://github.com/kumi-blocks/libs/tree/develop/kumi-events/go/consumer).
+- Ingestão: [`internal/webhooks/eventsapi`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/eventsapi) e `command/ingest_event.go` em [`internal/webhooks/command`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/command).
+- Despacho e assinatura: `command/dispatch_deliveries.go`, [`internal/webhooks/domain`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/domain) (`signature.go`, `webhook.go`) e [`internal/webhooks/adapters/egress`](https://github.com/kumi-blocks/nagare/tree/develop/internal/webhooks/adapters/egress).
+
+<CardGroup cols={2}>
+  <Card title="Entrega e reentrega" href="/arquitetura/nagare/conceitos/entrega-e-reentrega">
+    Estados, retentativas, cursor, recuperação e como verificar a assinatura.
+  </Card>
+  <Card title="Visão geral do Nagare" href="/arquitetura/nagare/visao-geral">
+    Componentes, banco e dependências.
+  </Card>
+</CardGroup>

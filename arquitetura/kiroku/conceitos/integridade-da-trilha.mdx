@@ -1,0 +1,169 @@
+---
+title: "Integridade da trilha"
+description: "Como a trilha do Kiroku denuncia qualquer alteração: cadeia de hash, checkpoints assinados, arquivo com object lock, e como o cliente verifica."
+---
+
+A trilha do Kiroku é à prova de adulteração no sentido de que a adulteração **aparece**. Ninguém precisa confiar na palavra do Kiroku: o cliente recalcula os hashes, confere as assinaturas com a chave pública e compara com o arquivo travado. O desenho está nos ADRs [23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md), [25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md) e [27](https://github.com/kumi-blocks/architecture/blob/develop/adr/27-quem-e-a-pessoa-no-token-e-na-trilha.md).
+
+Quatro camadas se somam. Cada uma cobre uma falha da anterior.
+
+```mermaid
+flowchart TB
+  A["1. Só inserção no banco: papéis sem UPDATE e DELETE, trigger que recusa até o dono"]
+  B["2. Cadeia de hash por tenant: cada entrada liga à anterior"]
+  C["3. Checkpoint diário assinado, publicado, com chave pública"]
+  D["4. Arquivo mensal com object lock COMPLIANCE"]
+  A --> B --> C --> D
+```
+
+## 1. Só inserção
+
+A tabela `entries` é particionada por mês de `recorded_at` e compartilhada entre os tenants, sob row level security.
+
+- Os papéis da aplicação e dos jobs só têm `SELECT` e `INSERT` em `entries`, `checkpoints` e `archives`.
+- Um trigger recusa `UPDATE`, `DELETE` e `TRUNCATE` em `entries`, até para o dono. A única exceção é `DELETE` numa transação com `kiroku.purge = on`, o que só a função `purge_entries` faz. Ela roda no papel dono, filtra pelo tenant da transação e só apaga o que venceu. Nas mudanças, só o que já está no arquivo.
+- O papel que roda as migrações e é dono das tabelas nunca serve de papel de aplicação ou de jobs: o `migrate` o recusa.
+
+Isso impede o erro e o abuso comum. Não impede, sozinho, que quem controla o banco desligue o trigger e reescreva linhas. Por isso existem as três camadas seguintes: quem reescreve a trilha precisa refazer todos os hashes seguintes, e então diverge dos checkpoints e do arquivo.
+
+## 2. A cadeia de hash
+
+Cada tenant tem duas cadeias, `change` e `access`, cada uma com `seq` crescente sem buracos. O `seq` segue a ordem de commit: a ingestão trava a cabeça da cadeia (`chain_heads`) na transação, então duas entradas nunca disputam o mesmo número. O `recorded_at` de uma entrada nunca é anterior ao da anterior, então a ordem por tempo é a ordem por `seq`.
+
+O hash de cada entrada é:
+
+```text
+record_hash = SHA-256("kiroku.v1\n" ‖ prev_hash ‖ "\n" ‖ JSON canônico ‖ "\n" ‖ data_hash)   em hex
+```
+
+- `prev_hash` é o `record_hash` da entrada anterior. Na primeira entrada da cadeia, são 64 zeros.
+- `data_hash` é o SHA-256 do payload como chegou. Num fato, são os bytes do evento. Num acesso, o JSON canônico dos atributos do registro.
+- O JSON canônico tem as chaves em ordem e estes campos: `tenant_id`, `chain`, `seq`, `event_id`, `source`, `kind`, `action`, `target_type`, `target_id`, `actor_id`, `actor_type`, `result`, `error_code`, `client_ip`, `trace_id`, `occurred_at`, `recorded_at` e `details`.
+
+As regras do JSON canônico seguem o RFC 8785: chaves ordenadas, sem espaço, números como decimal exato sem expoente nem zeros à direita, e strings escapadas só no que o JSON exige (aspas, barra invertida e caracteres de controle). As datas saem em RFC 3339, UTC, sempre com nove casas decimais. O Postgres guarda microssegundos, então o Kiroku trunca o tempo para microssegundos antes de calcular, e o hash gravado é o mesmo que se recalcula da linha.
+
+<Warning>
+O formato `kiroku.v1` é um contrato guardado: mudar qualquer detalhe dele quebra a verificação de todas as cadeias já gravadas.
+</Warning>
+
+### O que fica fora do hash, de propósito
+
+| Dado | Onde fica | Por quê |
+|---|---|---|
+| `actor.label`, o nome de exibição | tabela `actor_labels`, juntada na leitura | é dado pessoal e precisa poder ser apagado sem tocar na cadeia |
+| nome do operador da Kumi, `operator.name` | vira o label do ator | o hash e o arquivo guardam só `id`, `role`, `reason`, `mfa` e `approved_by` do operador |
+| valores de campos pessoais de um recurso | não são guardados | `details.changes` guarda só o nome do campo pessoal que mudou, como `{"personal": true}` |
+| `id` da entrada | coluna própria | não faz parte do registro hasheado |
+
+O label é o nome de exibição, nunca o e-mail. O arquivo mensal também não leva o label. Apagar um titular é apagar a linha em `actor_labels`: a entrada, o hash e a cadeia não mudam.
+
+Os campos de um recurso do Kura são classificados no Kiroku, por agregado (`internal/audit/domain/fields.go`). Num titular (`kura.holder`), tudo é pessoal, exceto identificadores, status, tipo, versão, datas e `ledger_id`. Nos outros agregados do Kura, `metadata` é pessoal, e na conta (`kura.account`) também o `alias`. Um agregado desconhecido trata todo campo como pessoal: o Kiroku erra para o lado que guarda menos.
+
+## 3. Checkpoints assinados
+
+Uma cadeia de hash sozinha não impede que alguém com acesso total ao banco recalcule a cadeia inteira depois de uma alteração. O checkpoint prende o topo da cadeia a uma assinatura que o banco não consegue forjar.
+
+Uma vez por dia, para cada tenant e cadeia que andou desde o checkpoint anterior, o worker `checkpoint` pega a última entrada gravada antes de 00:00 UTC e assina este JSON canônico:
+
+```text
+{"at":"...","chain":"change","record_hash":"...","seq":1234,"tenant_id":"..."}
+```
+
+A assinatura é um JWS compacto (`cabeçalho.payload.assinatura`, em base64url) em ES256, com cabeçalho `alg`, `kid` e `typ=kiroku-checkpoint`, feita pela porta `kumi-keys` com a chave mais nova do anel `kiroku-checkpoint`. O ADR 23 escolheu ES256 porque é o único algoritmo da porta de chaves, e qualquer biblioteca JOSE o verifica.
+
+O checkpoint chega ao cliente de três formas:
+
+- `GET /kiroku/v1/checkpoints?chain=change` lista os checkpoints, com `seq`, `record_hash`, `at`, `kid` e `signature`;
+- `GET /kiroku/v1/checkpoints/keys` devolve um JWK Set com as chaves públicas P-256 do anel, com `Cache-Control: max-age=300`;
+- cada checkpoint é publicado em `kiroku.checkpoint.signed.v1`, no tópico `kiroku.checkpoint.v1`, que o cliente pode assinar pelo Nagare. Guardar essa cópia fora do Kiroku dá o ancoramento externo.
+
+Sem porta de chaves, o Kiroku não assina nada e avisa no log, mas a cadeia e a verificação seguem funcionando.
+
+## 4. Arquivo com object lock
+
+Depois que um mês fecha, o worker `archive` verifica a cadeia `change` do mês e só então a grava no bucket do archive, com object lock em modo COMPLIANCE por `archive_years`:
+
+- `<tenant>/change/<aaaa-mm>.ndjson.gz`: uma linha por entrada, com todos os campos que entram no hash e sem o label. O mês pode ser verificado sem o Kiroku;
+- `<tenant>/change/<aaaa-mm>.manifest.json`: `first_seq`, `first_prev_hash`, `first_hash`, `last_seq`, `last_hash`, `count`, o `sha256` do arquivo, os checkpoints do mês e `retain_until`.
+
+Um mês cuja cadeia não fecha não é arquivado, porque o expurgo apagaria a evidência. A linha em `archives` só é gravada depois dos dois objetos, e uma regravação depois de falha só é aceita se o conteúdo for idêntico. Só a cadeia `change` é arquivada.
+
+O `first_prev_hash` do manifesto de um mês é o `last_hash` do anterior. Por isso a cadeia continua depois do expurgo: a primeira entrada quente liga ao último hash do mês arquivado antes dela.
+
+## Como o cliente verifica
+
+<Steps>
+  <Step title="Peça ao Kiroku que verifique um intervalo">
+    `POST /kiroku/v1/verify`, escopo `kiroku:audit:verify`:
+
+    ```json
+    { "chain": "change", "from_seq": 1, "to_seq": 5000 }
+    ```
+
+    `from_seq` e `to_seq` são opcionais: sem eles, verifica da primeira entrada até o topo. O Kiroku recalcula cada hash e confere cada elo, em lotes de 1000 entradas.
+  </Step>
+  <Step title="Leia o resultado">
+    `ok: true` quer dizer que o hash de cada entrada do intervalo, recalculado, é o gravado, que cada `prev_hash` é o hash da entrada anterior e que não falta nenhum `seq`. Quando o intervalo chega ao topo, o Kiroku ainda compara o fim com `chain_heads`, o que acusa a remoção das últimas entradas.
+
+    `ok: false` traz `broken.seq`, o primeiro `seq` que não vale, e `broken.reason`:
+
+    | `reason` | O que aconteceu |
+    |---|---|
+    | `hash_mismatch` | o conteúdo da entrada mudou depois de gravada |
+    | `broken_link` | o `prev_hash` da entrada não é o hash da anterior |
+    | `gap` | falta uma entrada |
+
+    O campo `anchor` diz a que o primeiro elo foi ligado: `genesis` (os 64 zeros), `archive` (o último hash de um mês arquivado, descrito em `archive`), `entry` (a entrada logo antes do intervalo) ou `hot_start`, quando as entradas mais velhas expiraram sem arquivo e nada guarda o último hash delas. Isso só é aceito na cadeia `access`: numa cadeia `change`, um início quente sem arquivo antes dele é `gap`, porque uma mudança nunca expira sem arquivo.
+  </Step>
+  <Step title="Confira o checkpoint">
+    A resposta traz `checkpoint`, o mais próximo que cobre o fim do intervalo: o primeiro com `seq` igual ou maior, ou, se não houver, o último anterior. Busque a chave com o `kid` em `GET /kiroku/v1/checkpoints/keys`, verifique a assinatura ES256 do JWS e leia o payload. Em seguida compare o `record_hash` do checkpoint com o `integrity.record_hash` da entrada de mesmo `seq`. A listagem de entradas aceita `from` e `to`, então basta listar perto de `at`.
+
+    Divergência prova alteração, mesmo que o Kiroku diga `ok: true`. Também prova alteração um checkpoint com `seq` além do topo da cadeia que o Kiroku mostra. O Kiroku devolve o checkpoint, mas essa comparação é do cliente.
+  </Step>
+  <Step title="Recalcule sem confiar em ninguém (opcional)">
+    Cada entrada da API traz tudo o que entra no hash, menos o `tenant_id`, que é o do seu token: `chain`, `seq`, `event_id`, `source`, `kind`, `action`, `target.type`, `target.id`, `actor.id`, `actor.type`, `result`, `error_code`, `client_ip`, `trace_id`, `occurred_at`, `recorded_at` e `details`, mais `integrity.prev_hash` e `integrity.data_hash`. Monte o JSON canônico, aplique a fórmula e compare com `integrity.record_hash`. Os meses arquivados permitem o mesmo, a partir do `.ndjson.gz` e do manifesto, sem chamar o Kiroku.
+  </Step>
+</Steps>
+
+Para uma entrada só, `GET /kiroku/v1/entries/{entry_id}/verify` recalcula o hash dela e confere o elo com a anterior. Ele devolve `ok`, `anchor` e, se houver quebra, `broken`.
+
+<Note>
+O `/verify` prova que a trilha está íntegra, não que ela está completa em relação ao que os produtos fizeram. O Kiroku grava o que os produtos publicam: um fato que o produto não publicou não está na trilha, e a correção é no outbox do produto.
+</Note>
+
+## Atores: pessoa, app e sistema
+
+A integridade só vale se o ator for confiável. O Kiroku nunca aceita um ator digitado na requisição. Ele vem do token que o produto verificou, e é essa regra, aplicada igual em todos os produtos, que o [ADR 25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md) corrigiu.
+
+| Origem | Regra | Ator gravado |
+|---|---|---|
+| Fato de domínio ou de auditoria (headers `ce_actorid` e `ce_actortype`) | o `kumi-auth` do produto classifica o token: `sub` vazio ou igual a `client_id` é `app`, senão é `user` | o tipo e o id do header |
+| Fato sem token, como um job ou o vencimento de um hold | o produto usa o nome do job | tipo `system` |
+| Registro de acesso | o Kiroku aplica a mesma regra sobre `sub` e `client_id` | `app` com o `client_id`, ou `user` com o `sub` |
+| Mudança de configuração do próprio Kiroku | o ator do token da chamada a `PUT /kiroku/v1/settings` | o mesmo do token, com o claim `name` como label |
+
+O defeito que o ADR 25 achou: o Kagi emitia no token de app `sub = admin/<tenant>-<app>`, então todo app aparecia como pessoa. A correção foi no emissor: o Kagi passou a escrever `sub = client_id` no token de app, como o RFC 9068 diz para um grant sem dono do recurso. Os leitores, inclusive o Kiroku, não mudaram. O `client_id` de um app tem o formato `<tenant>.<app>` e o `sub` de uma pessoa é um UUID, então os dois não se confundem.
+
+O filtro `actor` de `GET /kiroku/v1/entries` recebe o id do ator: o `sub` de uma pessoa, o `client_id` de um app ou o nome do job do sistema.
+
+### Revogação
+
+O ADR 25 também corrigiu o nome dos eventos de revogação e de rotação de chave do Kagi, `kagi.access.revoked.v1` e `kagi.key.rotated.v1`. Antes, os dois ficavam presos no outbox e nunca chegavam aos produtos. A revogação derruba tokens emitidos antes do corte quando se suspende um tenant, se desativa um usuário ou um app ou se reseta o MFA.
+
+O que isso muda para a trilha:
+
+- as ações administrativas do Kagi entram na cadeia `change` como fatos `kagi.audit.recorded.v1`, com o ator que as fez. O código do Kagi tem, por exemplo, as ações `tenant.suspended` e `user.mfa_reset`, que aparecem na trilha como `kagi.tenant.suspended` e `kagi.user.mfa_reset`;
+- o `jti` do token usado fica em `details.token_id` das entradas de acesso, e o `client_id` em `details.client_id`, o que liga um acesso ao token e ao app;
+- a API do Kiroku acompanha a rotação de chave (`AUTH_ROTATION_BROKERS`), mas hoje não registra o observador de revogação da `kumi-auth` na verificação do token, como o Kura registra. Um token revogado continua válido no Kiroku até expirar, e o ADR 25 fala em 5 minutos de vida para o token. As leituras que ele fizer nesse intervalo são auditadas normalmente.
+
+## Onde está no código
+
+| O quê | Onde |
+|---|---|
+| Hash, JSON canônico, genesis | `internal/audit/domain/hash.go` |
+| Montagem da entrada e do elo | `internal/audit/domain/entry.go` |
+| Verificação de cadeia e de entrada | `internal/audit/domain/verify.go` e `internal/audit/query/verify.go` |
+| Checkpoint, JWS, anel `kiroku-checkpoint` | `internal/audit/domain/checkpoint.go`, `internal/audit/command/sign_checkpoints.go`, `internal/audit/adapters/keyport` |
+| Arquivo mensal e manifesto | `internal/audit/domain/archive.go` e `internal/audit/command/archive_months.go` |
+| Só inserção, trigger, `purge_entries` | `migrations/kiroku/00001_kiroku.sql` e `internal/platform/migrate` |
+| Campos pessoais | `internal/audit/domain/fields.go` e `internal/audit/domain/diff.go` |
