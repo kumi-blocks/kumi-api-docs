@@ -53,3 +53,4 @@ make dev            # o site em http://localhost:3000
 3. Rode `make nav check mint-validate`.
 
 Diagramas vão em blocos ` ```mermaid `. Cada fato da página precisa estar no código da `develop` do serviço; quando um ADR e o código discordam, a página descreve o código.
+
