@@ -136,8 +136,8 @@ O Kagi publica pelo outbox, na mesma transação da mudança:
 | Tópico | Evento | Quem lê |
 |---|---|---|
 | `kagi.audit.v1` | `kagi.audit.recorded.v1` | Kiroku |
-| `kagi.access.v1` | `kagi.access.revoked.v1` | Produtos, pela `kumi-auth` |
-| `kagi.key.v1` | `kagi.key.rotated.v1` | Produtos, pela `kumi-auth` |
+| `kagi.access.v1` | `kagi.access.revoked.v1` | Kura e o próprio Kagi, pela `kumi-auth` |
+| `kagi.key.v1` | `kagi.key.rotated.v1` | Kura, Nagare e Kiroku, pela `kumi-auth`; o Kanri relê o JWKS quando vê um `kid` desconhecido |
 
 `KAGI_WORKERS` (padrão `relay,rotation`) escolhe os laços que o processo roda:
 

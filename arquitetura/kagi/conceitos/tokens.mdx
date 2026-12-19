@@ -56,7 +56,7 @@ Pontos que valem em qualquer token:
 
 ### Quem verifica
 
-Os produtos verificam com a `kumi-auth`: assinatura pelo JWKS do Kagi (`/.well-known/access-token-jwks`), `iss`, `aud`, `exp` com folga (`AUTH_LEEWAY`, 30 s por padrão), `tid` e o `scope` exigido pela rota. Um token cuja revogação chegou pelo tópico `kagi.access.v1` também é recusado. O próprio Kagi verifica os tokens da `/v1` do mesmo jeito, com a audiência `kagi`.
+Os produtos verificam com a `kumi-auth`: assinatura pelo JWKS do Kagi (`/.well-known/access-token-jwks`), `iss`, `aud`, `exp` com folga (`AUTH_LEEWAY`, 30 s por padrão), `tid` e o `scope` exigido pela rota. No Kura e na `/v1` do Kagi, um token cuja revogação chegou pelo tópico `kagi.access.v1` também é recusado. Nagare, Kanri e Kiroku ainda não leem esse tópico: neles um token revogado vale até expirar. O próprio Kagi verifica os tokens da `/v1` do mesmo jeito, com a audiência `kagi`.
 
 ## Audiência
 
@@ -102,7 +102,7 @@ Não existe sessão do Kagi no navegador. Sair é revogar o refresh token em `/a
 
 ## Revogação
 
-Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. Os produtos o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
+Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. O Kura e a `/v1` do próprio Kagi o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Nagare, Kanri e Kiroku ainda não o leem: neles o token revogado vale até expirar, em no máximo 5 minutos. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
 
 ## Rotação das chaves
 

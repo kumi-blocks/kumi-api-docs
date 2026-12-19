@@ -40,7 +40,7 @@ O commit lança as pernas pelo mesmo núcleo de um lançamento comum (`type = ho
 
 - toda perna na direção que **diminui** o saldo reservado (a oposta ao lado normal da conta) tem de estar na conta, no ativo e na chave do hold. Em outro ativo, é `KURA-0005`. Em outra conta ou chave, é `KUMI-0001`;
 - a soma dessas pernas não pode passar do valor reservado (`KURA-0012`);
-- o hold inteiro é liberado, mesmo num commit parcial. O saldo fica `committed`, com `committed_amount` igual ao que foi capturado.
+- o hold inteiro é liberado, mesmo num commit parcial. O hold fica `committed`, com `committed_amount` igual ao que foi capturado.
 
 Um exemplo. Uma conta de lado normal `credit` tem `posted = 50000` e reserva 10000:
 

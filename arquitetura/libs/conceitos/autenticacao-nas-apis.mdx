@@ -8,7 +8,7 @@ Todo serviço da Kumi autentica e autoriza uma requisição do mesmo jeito, com 
 Três decisões moldam o desenho:
 
 - **A borda não abre o token.** O gateway faz TLS, prefixo e proteção de transporte. O produto é o dono único de toda validação de acesso, para que o mesmo código valha no SaaS e no BYOC, com ou sem gateway ([ADR 01](https://github.com/kumi-blocks/architecture/blob/develop/adr/01-borda.md) e [ADR 02](https://github.com/kumi-blocks/architecture/blob/develop/adr/02-validacao-unica.md)).
-- **Verificação local.** O serviço guarda o JWKS em cache e confere a assinatura em memória, sem chamar o emissor por requisição. O access token dura 5 minutos, e uma chave girada ou um token revogado passa a valer por evento ([ADR 03](https://github.com/kumi-blocks/architecture/blob/develop/adr/03-seguranca-do-token.md)).
+- **Verificação local.** O serviço guarda o JWKS em cache e confere a assinatura em memória, sem chamar o emissor por requisição. O access token dura 5 minutos, e uma chave girada ou um token revogado chega por evento ao serviço que liga esses pacotes ([ADR 03](https://github.com/kumi-blocks/architecture/blob/develop/adr/03-seguranca-do-token.md)).
 - **O contrato é a fonte dos escopos.** A política de escopos sai do OpenAPI gerado do código, não de uma tabela escrita à mão ([ADR 10](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md)).
 
 ## O que o middleware faz em cada requisição
@@ -57,7 +57,7 @@ Quando o Kagi gira a chave, publica `kagi.key.rotated.v1` no tópico `kagi.key.v
 
 ### A revogação
 
-Para um token valer menos que os 5 minutos, o Kagi publica `kagi.access.revoked.v1` no tópico `kagi.access.v1` quando desativa um app ou usuário, reseta o MFA ou suspende o tenant. O pacote `revocation` mantém as revogações em memória: um token cujo `iat` é anterior ao `not_before` da revogação é recusado com `401 KUMI-0002`. A revogação vale para um `sub`, um `client_id` ou o tenant inteiro. Cada entrada some depois de `AUTH_REVOCATION_LOOKBACK` (padrão `20m`), quando todo token anterior já expirou.
+Para um token valer menos que os 5 minutos, o Kagi publica `kagi.access.revoked.v1` no tópico `kagi.access.v1` quando desativa um app ou usuário, reseta o MFA ou suspende o tenant. O pacote `revocation` mantém as revogações em memória: um token cujo `iat` é anterior ao `not_before` da revogação é recusado com `401 KUMI-0002`. A revogação vale para um `sub`, um `client_id` ou o tenant inteiro. Cada entrada some depois de `AUTH_REVOCATION_LOOKBACK` (padrão `20m`), quando todo token anterior já expirou. Hoje só o Kura e o Kagi ligam a revogação (`auth.WithRevocations`); em Nagare, Kanri e Kiroku um token revogado vale até expirar.
 
 A réplica só fica pronta depois de ler o tópico até o ponto em que ele estava na partida (`watcher.Ready`), para não receber tráfego antes de conhecer as revogações.
 

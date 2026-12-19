@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # backticks in expected text are markdown
 # Tests build-nav.sh and check.sh on a copy of this repository with fixture services built from testdata/v1.yaml.
 # VACUUM and VACUUM_RULESET come from the environment (make test).
 set -euo pipefail
