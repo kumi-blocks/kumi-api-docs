@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" aria-label="Castor da Kumi segurando duas peças encaixadas">
+<g fill="#ffb900">
+<circle cx="317" cy="317" r="148"/><circle cx="885" cy="235" r="142"/>
+<g fill="#c45d02"><circle cx="310" cy="315" r="78"/><circle cx="890" cy="238" r="75"/></g>
+<path d="M221 824C80 532 256 325 481 248C540 163 669 111 684 148Q695 168 658 202Q735 195 730 233C987 259 1151 574 1038 824Z"/>
+</g>
+<g fill="#ff8956" transform="rotate(-5 627 600)"><ellipse cx="331" cy="598" rx="60" ry="48"/><ellipse cx="918" cy="598" rx="60" ry="48"/></g>
+<path fill="#ffedd0" d="M409 604C525 493 673 453 793 533C952 632 854 785 724 745L556 764C399 817 327 682 409 604Z"/>
+<path fill="#fff" d="M556 668H635V773C635 825 556 825 556 765ZM645 663H724V765C724 825 645 825 645 773Z"/>
+<g fill="#190f09">
+<ellipse cx="457" cy="507" rx="57" ry="79" transform="rotate(9 457 507)"/><ellipse cx="802" cy="453" rx="57" ry="79" transform="rotate(-12 802 453)"/>
+<path d="M572 548C585 512 682 498 696 535C710 571 659 610 632 607C600 605 561 576 572 548Z"/>
+<path d="M635 671H645V782H635Z"/>
+<path d="M517 644C529 678 629 693 643 652C661 690 750 661 762 614" stroke="#190f09" stroke-width="25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g fill="#fff"><circle cx="443" cy="472" r="20"/><circle cx="783" cy="417" r="20"/></g>
+<rect x="130" y="822" width="994" height="338" rx="108" fill="#8971fa"/>
+<path fill="#20eec7" d="M238 822H598Q628 822 628 852V912Q628 931 647 931H688A66 66 0 0 1 688 1063H647Q628 1063 628 1082V1130Q628 1160 598 1160H238A108 108 0 0 1 130 1052V930A108 108 0 0 1 238 822Z"/>
+<g fill="#f9a600">
+<path d="M166 890C122 928 67 838 161 769C245 708 350 776 324 847Q301 901 254 869C249 912 195 928 166 890Z"/>
+<path d="M1088 890C1132 928 1187 838 1093 769C1009 708 904 776 930 847Q953 901 1000 869C1005 912 1059 928 1088 890Z"/>
+</g></svg>

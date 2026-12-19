@@ -1,6 +1,6 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
+  "theme": "aspen",
   "name": "Kumi",
   "colors": {
     "primary": "#0B5CAD",
@@ -182,5 +182,22 @@
         ]
       }
     ]
+  },
+  "version": 2,
+  "logo": {
+    "light": "/images/kumi-pecas-transparente.svg",
+    "dark": "/images/kumi-pecas-transparente.svg"
+  },
+  "favicon": {
+    "light": "/images/kumi-amber-transparente.svg",
+    "dark": "/images/kumi-amber-transparente.svg"
+  },
+  "styling": {
+    "codeblocks": {
+      "theme": {
+        "light": "github-light-default",
+        "dark": "dark-plus"
+      }
+    }
   }
 }
