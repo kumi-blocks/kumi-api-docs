@@ -52,6 +52,7 @@ for dir in services/*/; do
   done < <(yq -r '.servers[].url' "${dir}/openapi.yaml")
   yq -r '.paths[][] | select(has("operationId")) | .operationId' "${dir}/openapi.yaml" | sed "s|$| ${dir}|" >>"$ids"
   if [ "$(yq -r 'has("x-kumi-errors")' "${dir}/openapi.yaml")" = true ]; then
+    # shellcheck disable=SC2016 # $known is a yq variable
     unknown="$(yq -r '(.["x-kumi-errors"] | map(.code)) as $known | [.paths[][] | select(has("x-kumi-error-codes")) | .["x-kumi-error-codes"][]] | unique | .[] | select(. as $c | $known | contains([$c]) | not)' "${dir}/openapi.yaml")"
     if [ -n "$unknown" ]; then
       echo "check: ${dir}/openapi.yaml routes declare codes missing from x-kumi-errors: ${unknown//$'\n'/ }" >&2
