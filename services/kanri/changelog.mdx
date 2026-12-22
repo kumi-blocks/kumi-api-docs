@@ -3,6 +3,117 @@ title: "Changelog"
 description: "Mudanças da API Tenants, a mais recente primeiro."
 ---
 
+<Update label="2026-12-22 · ad6bc15" description="Contrato 1.0.0, de kumi-blocks/kanri">
+
+### GET /kanri/v1/catalog
+-  endpoint added
+
+### GET /kanri/v1/licenses
+-  endpoint added
+
+### GET /kanri/v1/plans/&#123;plan_id&#125;
+- :warning: added the required property `versions/items/extensions` to the response with the `200` status
+
+### POST /kanri/v1/plans/&#123;plan_id&#125;/versions
+- :warning: added the required property `extensions` to the response with the `201` status
+-  added the new optional request property `extensions`
+
+### GET /kanri/v1/tenant
+- :warning: the response property `plan` became optional for the status `200`
+- :warning: added the required property `contract_ends_on` to the response with the `200` status
+- :warning: added the required property `extensions` to the response with the `200` status
+- :warning: added the required property `kind` to the response with the `200` status
+
+### PUT /kanri/v1/tenant/extensions/&#123;name&#125;
+-  endpoint added
+
+### GET /kanri/v1/tenant/licenses
+-  endpoint added
+
+### GET /kanri/v1/tenant/licenses/&#123;license_id&#125;/package
+-  endpoint added
+
+### GET /kanri/v1/tenants
+- :warning: the response property `tenants/items/plan` became optional for the status `200`
+- :warning: added the required property `tenants/items/contract_ends_on` to the response with the `200` status
+- :warning: added the required property `tenants/items/extensions` to the response with the `200` status
+- :warning: added the required property `tenants/items/kind` to the response with the `200` status
+
+### POST /kanri/v1/tenants
+- :warning: the response property `plan` became optional for the status `201`
+- :warning: added the required property `contract_ends_on` to the response with the `201` status
+- :warning: added the required property `extensions` to the response with the `201` status
+- :warning: added the required property `kind` to the response with the `201` status
+-  added the new optional request property `contract_ends_on`
+-  added the new optional request property `kind`
+
+### GET /kanri/v1/tenants/&#123;tenant_id&#125;
+- :warning: the response property `plan` became optional for the status `200`
+- :warning: added the required property `contract_ends_on` to the response with the `200` status
+- :warning: added the required property `extensions` to the response with the `200` status
+- :warning: added the required property `kind` to the response with the `200` status
+
+### POST /kanri/v1/tenants/&#123;tenant_id&#125;/close
+- :warning: added the new `KANRI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KANRI-0003` enum value from the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kanri/v1/tenants/&#123;tenant_id&#125;/close/approve
+- :warning: the response property `plan` became optional for the status `200`
+- :warning: added the required property `contract_ends_on` to the response with the `200` status
+- :warning: added the required property `extensions` to the response with the `200` status
+- :warning: added the required property `kind` to the response with the `200` status
+- :warning: added the new `KANRI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KANRI-0003` enum value from the `allOf[subschema #2]/code` response property for the response status `403`
+
+### PUT /kanri/v1/tenants/&#123;tenant_id&#125;/contract
+- :warning: the response property `plan` became optional for the status `200`
+- :warning: added the required property `contract_ends_on` to the response with the `200` status
+- :warning: added the required property `extensions` to the response with the `200` status
+- :warning: added the required property `kind` to the response with the `200` status
+- :warning: added the new `KANRI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  added the new optional request property `contract_ends_on`
+
+### GET /kanri/v1/tenants/&#123;tenant_id&#125;/licenses
+-  endpoint added
+
+### GET /kanri/v1/tenants/&#123;tenant_id&#125;/licenses/draft
+-  endpoint added
+
+### POST /kanri/v1/tenants/&#123;tenant_id&#125;/licenses/register
+-  endpoint added
+
+### POST /kanri/v1/tenants/&#123;tenant_id&#125;/licenses/&#123;license_id&#125;/cancel
+-  endpoint added
+
+### GET /kanri/v1/tenants/&#123;tenant_id&#125;/licenses/&#123;license_id&#125;/package
+-  endpoint added
+
+### POST /kanri/v1/tenants/&#123;tenant_id&#125;/reactivate
+- :warning: the response property `plan` became optional for the status `200`
+- :warning: added the required property `contract_ends_on` to the response with the `200` status
+- :warning: added the required property `extensions` to the response with the `200` status
+- :warning: added the required property `kind` to the response with the `200` status
+- :warning: added the new `KANRI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KANRI-0003` enum value from the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kanri/v1/tenants/&#123;tenant_id&#125;/registry-file
+- :warning: API path removed without deprecation
+
+### POST /kanri/v1/tenants/&#123;tenant_id&#125;/suspend
+- :warning: the response property `plan` became optional for the status `200`
+- :warning: added the required property `contract_ends_on` to the response with the `200` status
+- :warning: added the required property `extensions` to the response with the `200` status
+- :warning: added the required property `kind` to the response with the `200` status
+- :warning: added the new `KANRI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KANRI-0003` enum value from the `allOf[subschema #2]/code` response property for the response status `403`
+
+## Components
+-  removed the schema `Record`
+
+
+**Esta versão quebra compatibilidade.**
+</Update>
+
 <Update label="2026-12-19 · b20bc37" description="Contrato 1.0.0, de kumi-blocks/kanri">
 Primeira versão publicada.
 </Update>
