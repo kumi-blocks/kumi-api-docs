@@ -3,6 +3,100 @@ title: "Changelog"
 description: "Mudanças da API Identidade, a mais recente primeiro."
 ---
 
+<Update label="2026-12-22 · 4f341c8" description="Contrato 1.0.0, de kumi-blocks/kagi">
+
+### GET /v1/apps
+- :warning: added the optional property `data/items/previous_secret_expires_at` to the response with the `200` status
+
+### POST /v1/apps
+- :warning: added the optional property `previous_secret_expires_at` to the response with the `201` status
+- :warning: added the required property `app_id` to the response with the `201` status
+- :warning: added the required property `audiences` to the response with the `201` status
+- :warning: added the required property `client_id` to the response with the `201` status
+- :warning: added the required property `created_at` to the response with the `201` status
+- :warning: added the required property `name` to the response with the `201` status
+- :warning: added the required property `scopes` to the response with the `201` status
+
+### DELETE /v1/apps/&#123;app_id&#125;
+- :warning: changed the pattern of the `path` request parameter `app_id` from `^(admin|[0-9a-f]&#123;8&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;12&#125;)$` to `^[0-9a-f]&#123;8&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;12&#125;$`
+
+### GET /v1/apps/&#123;app_id&#125;
+- :warning: added the optional property `previous_secret_expires_at` to the response with the `200` status
+- :warning: changed the pattern of the `path` request parameter `app_id` from `^(admin|[0-9a-f]&#123;8&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;12&#125;)$` to `^[0-9a-f]&#123;8&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;12&#125;$`
+
+### PUT /v1/apps/&#123;app_id&#125;/scopes
+- :warning: added the optional property `previous_secret_expires_at` to the response with the `200` status
+- :warning: changed the pattern of the `path` request parameter `app_id` from `^(admin|[0-9a-f]&#123;8&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;12&#125;)$` to `^[0-9a-f]&#123;8&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;4&#125;-[0-9a-f]&#123;12&#125;$`
+
+### DELETE /v1/apps/&#123;app_id&#125;/secret/previous
+-  endpoint added
+
+### POST /v1/apps/&#123;app_id&#125;/secret/rotate
+-  endpoint added
+
+### GET /v1/operators
+-  endpoint added
+
+### POST /v1/operators/requests/&#123;request_id&#125;/confirm
+-  endpoint added
+
+### GET /v1/recovery
+-  endpoint added
+
+### POST /v1/recovery/cancel
+-  endpoint added
+
+### DELETE /v1/recovery/contact
+-  endpoint added
+
+### PUT /v1/recovery/contact
+-  endpoint added
+
+### POST /v1/sign-in/recovery/accept
+-  endpoint added
+
+### GET /v1/tenants/&#123;tenant_id&#125;/invitations
+- :warning: the response property `data/items/sent_at` became optional for the status `200`
+- :warning: the response property `data/items/sent_by` became optional for the status `200`
+- :warning: added the new `awaiting_confirmation` enum value to the `data/items/status` response property for the response status `200`
+- :warning: added the required property `data/items/requested_at` to the response with the `200` status
+- :warning: added the required property `data/items/requested_by` to the response with the `200` status
+
+### POST /v1/tenants/&#123;tenant_id&#125;/invitations
+- :warning: the response property `sent_at` became optional for the status `201`
+- :warning: the response property `sent_by` became optional for the status `201`
+- :warning: added the new `awaiting_confirmation` enum value to the `status` response property for the response status `201`
+- :warning: added the required property `requested_at` to the response with the `201` status
+- :warning: added the required property `requested_by` to the response with the `201` status
+
+### POST /v1/tenants/&#123;tenant_id&#125;/invitations/&#123;invitation_id&#125;/cancel
+- :warning: the response property `sent_at` became optional for the status `200`
+- :warning: the response property `sent_by` became optional for the status `200`
+- :warning: added the new `awaiting_confirmation` enum value to the `status` response property for the response status `200`
+- :warning: added the required property `requested_at` to the response with the `200` status
+- :warning: added the required property `requested_by` to the response with the `200` status
+
+### POST /v1/tenants/&#123;tenant_id&#125;/invitations/&#123;invitation_id&#125;/confirm
+-  endpoint added
+
+### POST /v1/tenants/&#123;tenant_id&#125;/invitations/&#123;invitation_id&#125;/resend
+- :warning: the response property `sent_at` became optional for the status `200`
+- :warning: the response property `sent_by` became optional for the status `200`
+- :warning: added the new `awaiting_confirmation` enum value to the `status` response property for the response status `200`
+- :warning: added the required property `requested_at` to the response with the `200` status
+- :warning: added the required property `requested_by` to the response with the `200` status
+- :warning: added the new `KAGI-0051` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /v1/tenants/&#123;tenant_id&#125;/recovery
+-  endpoint added
+
+### POST /v1/tenants/&#123;tenant_id&#125;/recovery
+-  endpoint added
+
+
+**Esta versão quebra compatibilidade.**
+</Update>
+
 <Update label="2026-12-22 · 79474ce" description="Contrato 1.0.0, de kumi-blocks/kagi">
 
 ### POST /v1/apps
