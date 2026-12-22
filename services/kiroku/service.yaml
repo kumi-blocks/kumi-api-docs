@@ -2,5 +2,5 @@ name: kiroku
 title: Auditoria
 route_prefix: /kiroku
 version: 1.0.0
-source: kumi-blocks/kiroku@15ecd6b1cccb9791f9d46c30ac26120e7cefe9b0
+source: kumi-blocks/kiroku@a042ff3ade65c596260e23fdd127ee977440afd1
 published_at: "2026-12-22"
