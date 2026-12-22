@@ -66,7 +66,7 @@ O console lê as marcas de `GET /v1/scopes` para saber quais chamadas pedem o se
 | `kagi:messaging:read`, `kagi:messaging:write` | Provedores de email e SMS | nenhuma |
 | `kagi:branding:read`, `kagi:branding:write` | Marca do tenant | `write` com `step_up` |
 | `kagi:audit:read` | Trilha do Kagi. Com o Kiroku desligado, é o único registro de mudanças de acesso | nenhuma |
-| `kagi:tenants:write` | Aplicar o estado de um tenant, só pelo app do Kanri, e liberar um domínio de email verificado por ele | `platform_only` |
+| `kagi:tenants:write` | Aplicar o estado de um tenant, só pelo app do Kanri, e liberar um domínio de email verificado por ele, só por uma pessoa com o segundo fator | `platform_only` |
 | `kagi:tenants:onboard` | Onboarding das primeiras pessoas de um cliente | `platform_only`, `step_up` |
 | `kagi:keys:read`, `kagi:keys:write` | Chaves de assinatura | `platform_only`, `write` com `step_up` |
 
@@ -132,7 +132,7 @@ O tenant cria os profiles dele pela API (`/v1/profiles`), sobre o catálogo. O K
 
 Só se concede o que o autor tem. Vale para todo escopo e para profile, pessoa e app: criar ou mudar profile, `POST /v1/users`, `PUT /v1/users/{user_id}/access`, `POST /v1/apps` e `PUT /v1/apps/{app_id}/scopes`. A conta usa o que o autor tem no banco, não o que o token dele carrega, porque um token enviado ao Kagi só tem escopos do Kagi. Manter um escopo que o alvo já tem não conta como conceder. Violação responde `scope_not_held` (`KAGI-0011`).
 
-Só há exceção para quem age em nome do sistema (workers, eventos) e para o operador da plataforma no onboarding (`POST /v1/tenants/{tenant_id}/onboarding/people`), que dá `tenant-admin` ou `auditor` a uma pessoa do tenant alvo. Nenhuma rota cria app em outro tenant.
+Só há exceção para quem age em nome do sistema (workers, eventos) e para o operador da plataforma no onboarding (`POST /v1/tenants/{tenant_id}/onboarding/people`), que dá `tenant-admin` ou `auditor` a uma pessoa do tenant alvo, só até alguém entrar nesse tenant (`KAGI-0047`). Nenhuma rota cria app em outro tenant.
 
 ### O último admin
 

@@ -87,7 +87,9 @@ sequenceDiagram
 
     O corpo traz `username`, `email`, `display_name` e `profile`, que só pode ser `tenant-admin` ou `auditor`. O Kagi cria a pessoa com uma **senha temporária**, devolvida uma única vez na resposta, e guarda quem a emitiu. O prazo padrão é de 72 horas (`KAGI_TEMPORARY_PASSWORD_TTL`, entre 1 hora e 720 horas).
 
-    Enquanto a pessoa não fez o primeiro login, o operador pode listar os onboardings que a plataforma emitiu, reemitir a senha ou cancelar. Depois do primeiro login a pessoa é do cliente, e a plataforma não a enxerga mais.
+    O operador pode listar os onboardings que a plataforma emitiu. Criar, reemitir a senha e cancelar valem só até alguém concluir um login no tenant, por senha ou por SSO; até lá o operador ainda vê a senha temporária. Depois disso o Kagi responde 409 (`KAGI-0047`, `tenant_entered`), e a primeira entrada fica gravada de vez em `tenants.entered_at`. Na lista, quem já entrou aparece só com o usuário e a data do primeiro login.
+
+    Por ora, a Kumi não recupera o cliente cujo único admin perdeu o acesso. Está planejado um contato de recuperação, que o próprio cliente cadastra antes.
   </Step>
   <Step title="Primeiro login">
     A pessoa entra com a senha temporária, é obrigada a trocá-la e cadastra o segundo fator, que é obrigatório na organização. A partir daí, o `tenant-admin` do cliente cria os colegas, profiles, apps e provedores de SSO pelo próprio console, sem a Kumi. As [extensões](/arquitetura/kanri/conceitos/extensoes) estão desligadas: ele liga o Kiroku e o Nagare na página **Extensões**, se for usar.

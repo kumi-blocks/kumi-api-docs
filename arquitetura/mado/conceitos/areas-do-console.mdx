@@ -179,7 +179,7 @@ sequenceDiagram
 
 - **Quem se cria.** O formulário aceita os profiles `tenant-admin` e `auditor`. O email é obrigatório e é com ele que a pessoa entra. O usuário é o identificador na API.
 - **Senha temporária.** A resposta traz a senha uma vez. A tela a mostra com o endereço do console (a origem em que ela está aberta) para o operador entregar. O Kagi não a devolve de novo, e `reissueTemporaryPassword` emite outra.
-- **Estados.** Cada pessoa aparece como `pending`, `expired`, `activated` ou `cancelled`. Reemitir e cancelar só valem enquanto a pessoa ainda não entrou (`pending` ou `expired`).
+- **Estados.** Cada pessoa aparece como `pending`, `expired`, `activated` ou `cancelled`. Reemitir e cancelar só valem para quem ainda não entrou (`pending` ou `expired`). Criar, reemitir e cancelar valem só até alguém entrar no tenant; depois disso o Kagi responde 409 (`KAGI-0047`).
 - **Primeiro login.** É o login normal. O Kagi manda trocar a senha temporária antes de cadastrar o segundo fator, e a pessoa entra na área `tenant` do cliente. Senha temporária vencida é `MADO-0012`.
 - **Segundo fator do operador.** O escopo `kagi:tenants:onboard` pede o segundo fator. A tela avisa antes, e quem recusa é o Kagi. A recusa vira `MADO-0001` e o operador entra de novo.
 
