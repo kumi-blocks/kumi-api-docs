@@ -152,29 +152,27 @@ Todas as rotas ficam sob `/kanri/v1`. Cada rota exige exatamente um escopo, e to
 | `PUT /kanri/v1/tenant/extensions/{name}` | `kanri:extensions:write` | admin do cliente |
 | `GET /kanri/v1/tenant/licenses`, `/licenses/{license_id}/package` | `kanri:tenant_licenses:read` | cliente, as próprias |
 
-As rotas de operador só aceitam token do tenant de plataforma (`KANRI_PLATFORM_TENANT_ID`); um token de cliente recebe 403 `KANRI-0001`. As rotas do cliente, sob `/kanri/v1/tenant`, fazem o inverso: o token do tenant de plataforma recebe 403 `KANRI-0008`. Numa escrita `fresh_mfa`, uma pessoa sem segundo fator recente recebe 401 `KUMI-0002` com o desafio, e um app recebe 403 `KUMI-0004`.
+Quem pode chamar cada rota está no escopo dela (ADR 42), e a `kumi-auth` recusa os outros com 403 `KUMI-0004`. As rotas de operador são só de uma pessoa do tenant de plataforma; um app não as chama, nem para ler. As rotas sob `/kanri/v1/tenant` são de qualquer tenant e só alcançam o do token; a que liga uma extensão é só de uma pessoa. Numa escrita `fresh_mfa`, uma pessoa sem segundo fator recente recebe 401 `KUMI-0002` com o desafio. Com `KUMI_INSTALLATION=byoc`, as rotas sobre outros tenants não existem.
 
 | Código | Quando |
 |---|---|
-| `KANRI-0001` | token que não é do tenant de plataforma numa rota de operador |
 | `KANRI-0002` | transição inválida para o estado atual (409) |
 | `KANRI-0004` | pedido de encerramento ausente, vencido ou aprovado pelo mesmo operador (409) |
 | `KANRI-0005` | tenant não existe (404) |
 | `KANRI-0006`, `KANRI-0007` | plano não existe (404), plano já existe (409) |
-| `KANRI-0008` | token do tenant de plataforma numa rota de cliente (403) |
 | `KANRI-0009` | a licença não bate com o contrato (422) |
 | `KANRI-0010` | licença não existe (404) |
 | `KANRI-0011` | licença cancelada ou substituída (409) |
 | `KANRI-0012` | o tipo do tenant não aceita a operação (409) |
 | `KANRI-0013` | token de licença recusado (422) |
 
-O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo da página do console e marcas (`platform_only`, `fresh_mfa`). O Kagi monta o catálogo de escopos a partir dele (ADR 32). Todo escopo de rota de operador é `platform_only`.
+O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo da página do console, quem pode chamar (`callers`), sobre qual tenant (`tenant`) e a marca `fresh_mfa`. O Kagi monta o catálogo de escopos a partir dele (ADR 32).
 
 ## Dependências
 
 | Serviço | Direção | Para quê |
 |---|---|---|
-| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com o app do Kanri (`<tenant da plataforma>.kanri`, o único que o Kagi aceita nessa rota) e escopo `kagi:tenants:apply`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
+| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com o app do Kanri (`<tenant da plataforma>.kanri`, o único que o Kagi aceita nessa rota), a chave própria dele e escopo `kagi:tenants:apply`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
 | Postgres | Kanri usa | estado do Kanri; `DATABASE_MIGRATION_URL` opcional para as migrações |
 | Kafka | Kanri publica | `kanri.tenant.v1` e `kanri.audit.v1` |
 | Kura, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |
@@ -188,11 +186,13 @@ Os produtos nunca chamam o Kanri por tenant. Se o Kanri sair do ar, os produtos 
 | Variável | Padrão | Uso |
 |---|---|---|
 | `DATABASE_URL` | obrigatória | Postgres do Kanri |
+| `KUMI_INSTALLATION` | obrigatória | `saas` ou `byoc` (ADR 42) |
 | `KANRI_PLATFORM_TENANT_ID` | obrigatória | `tid` dos operadores da Kumi |
 | `KAFKA_BROKERS` | obrigatória no `worker` | brokers |
 | `KANRI_TOPIC` | `kanri.tenant.v1` | tópico do registro |
 | `KANRI_TOPIC_REPLICATION` | `3` | replicação na criação do tópico |
-| `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_CLIENT_SECRET`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | audiência `kagi`, timeout `5s` | cliente do Kagi; o segredo só vem do ambiente |
+| `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | audiência `kagi`, timeout `5s` | cliente do Kagi |
+| `KANRI_CLIENT_SIGNING_RING`, `KEYS_*` | `kanri-client` | a chave com que o Kanri entra no Kagi e o provedor dela (`kumi-keys`). A parte pública sai em `/.well-known/jwks.json`, só dentro do cluster |
 | `AUTH_*` | | verificação do token (`kumi-auth`) |
 | `API_DOCS_MODE` | `public` | `public`, `protected` ou `off` |
 

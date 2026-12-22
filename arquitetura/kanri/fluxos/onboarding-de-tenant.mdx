@@ -108,7 +108,7 @@ Sem `KAGI_URL` configurado no `worker`, o Kanri só avisa, e todo tenant novo fi
 | Criar tenant | `kanri:tenants:write` | sim, recente (10 min) |
 | Convite do primeiro admin | `kagi:tenants:invite` | sim, recente (10 min) |
 
-Os escopos de operador são `platform_only`: só o tenant de plataforma os recebe. O profile `platform-operator` os reúne, e o `platform-viewer` fica só com os de leitura.
+Os escopos de operador só aceitam `operator`, uma pessoa do tenant de plataforma. O profile `platform-operator` os reúne, e o `platform-viewer` fica só com os de leitura.
 
 ## Estados do Kagi atrás do Kanri
 

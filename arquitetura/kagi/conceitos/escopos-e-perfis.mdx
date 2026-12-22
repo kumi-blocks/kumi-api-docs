@@ -188,7 +188,7 @@ O token não carrega o profile, só o `scope` resultante. Perder um escopo vale 
 | Base | Sim | Não |
 | `amr` | Sim | Não |
 
-Em todo tenant, o provisionamento cria um app `admin` com os escopos do `tenant-admin` que aceitam app. Com `KAGI_KANRI_SECRET`, o tenant da plataforma ganha ainda o app `kanri`, só com `kagi:tenants:apply`: o token dele leva `kumi_caller` `service:kanri`, e é o único que aplica o estado de um tenant. A primeira pessoa da plataforma (`KAGI_BOOTSTRAP_ADMIN_*`) nasce com `tenant-admin` e `platform-operator`.
+Em todo tenant, o provisionamento cria um app `admin` com os escopos do `tenant-admin` que aceitam app. Com o Kanri em `KAGI_SERVICES`, o tenant da plataforma ganha ainda o app `kanri`, só com `kagi:tenants:apply`: o token dele leva `kumi_caller` `service:kanri`, e é o único que aplica o estado de um tenant. A primeira pessoa da plataforma (`KAGI_BOOTSTRAP_ADMIN_*`) nasce com `tenant-admin` e `platform-operator`.
 
 ## Plataforma e cliente
 
