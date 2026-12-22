@@ -156,11 +156,12 @@ O Mado não decide quem edita profiles. A tela aparece se `kagi.listProfiles` es
 
 Um tenant novo não tem ninguém que consiga entrar. O primeiro admin de um cliente é convidado por um operador da Kumi, pela página **Pessoas de clientes** (`/ops/people`) da área `platform` (ADR 42).
 
-A tela chama a API do Kagi pelo proxy, nas operações `kagi.listInvitations`, `kagi.inviteFirstAdmin`, `kagi.resendInvitation` e `kagi.cancelInvitation`, sobre `/v1/tenants/<tenant_id>/invitations`. Todas pedem o escopo `kagi:tenants:invite`, que só um operador usa. O operador escolhe o tenant na lista de tenants que não estão encerrados.
+A tela chama a API do Kagi pelo proxy, nas operações `kagi.listInvitations`, `kagi.inviteFirstAdmin`, `kagi.confirmInvitation`, `kagi.resendInvitation` e `kagi.cancelInvitation`, sobre `/v1/tenants/<tenant_id>/invitations`. Todas pedem o escopo `kagi:tenants:invite`, que só um operador usa. O operador escolhe o tenant na lista de tenants que não estão encerrados.
 
 ```mermaid
 sequenceDiagram
   participant O as Operador da Kumi
+  participant O2 as Outro operador
   participant S as SPA em /ops/people
   participant M as Mado
   participant K as Kagi
@@ -168,6 +169,9 @@ sequenceDiagram
   O->>S: escolhe o tenant e preenche email, nome e usuário
   S->>M: POST /api/kagi/v1/tenants/ID/invitations
   M->>K: repassa com o token do operador
+  K-->>S: à espera de outro operador
+  O2->>S: confere o email e confirma
+  S->>K: POST .../invitations/ID/confirm, pelo proxy
   K-->>P: email com o link de uso único
   K-->>S: convite enviado, sem link e sem senha
   P->>M: abre /accept-invitation e escolhe a senha
@@ -177,10 +181,21 @@ sequenceDiagram
 ```
 
 - **Quem se convida.** Sempre um `tenant-admin`, que depois cria as outras pessoas. O email é obrigatório e é com ele que a pessoa entra. O usuário é o identificador na API.
+- **Dois operadores.** Quem pediu não confirma. O outro tem 24 horas, e nenhum email sai antes. Numa instalação de desenvolvimento com `KAGI_SECOND_OPERATOR=off`, o convite sai na hora.
 - **O link.** Vai só no email. O operador não vê o link nem senha nenhuma.
-- **Estados.** O convite aparece como `pending`, `expired`, `accepted`, `cancelled` ou `closed` (alguém entrou no tenant antes de o link ser usado). Reenviar vale enquanto ninguém o aceitou, e o link anterior deixa de valer. Convidar, reenviar e cancelar valem só até alguém entrar no tenant; depois disso o Kagi responde 409 (`KAGI-0047`).
+- **Estados.** O convite aparece como `awaiting_confirmation`, `pending`, `expired`, `accepted`, `cancelled` ou `closed` (alguém entrou no tenant antes de o link ser usado). Reenviar vale enquanto ninguém o aceitou, e o link anterior deixa de valer. Convidar, reenviar e cancelar valem só até alguém entrar no tenant; depois disso o Kagi responde 409 (`KAGI-0047`).
 - **Primeiro login.** É o login normal. A pessoa entra com a senha que escolheu, cadastra o segundo fator e chega à área `tenant` do cliente.
 - **Segundo fator do operador.** O escopo pede o segundo fator de no máximo 10 minutos. A tela avisa antes, e quem recusa é o Kagi. A recusa vira `MADO-0001` e o operador entra de novo.
+
+## Operadores
+
+Em **Operadores** (`/ops/operators`), a área `platform` lista quem opera a Kumi, com `kagi.listOperators`. O acesso de operador dado a uma pessoa fica ali à espera, e só vale quando outro operador o confirma (`kagi.confirmOperator`). A tela diz quando não dá para confirmar: a pessoa ainda não cadastrou o segundo fator, ou foi você quem pediu. Um aviso aparece se a instalação dispensa o segundo operador ou se só há um confirmado.
+
+## Contato de recuperação
+
+Em **Configurações > Segurança > Recuperação**, o `tenant-admin` registra quem recebe o acesso de volta se a organização perder todos os admins. Enquanto a organização tem um admin só e nenhum contato, um aviso em toda página pede um dos dois. No primeiro acesso, cada admin vê quem mais administra a organização.
+
+Quando a Kumi inicia uma recuperação, um aviso em toda página mostra a partir de quando o link funciona, com o botão de cancelar. O contato aceita o link em `/accept-recovery`. O operador inicia a recuperação na página do tenant em **Pessoas de clientes**, onde vê se existe contato, e nunca o endereço. O fluxo inteiro está em [onboarding de tenant](/arquitetura/kanri/fluxos/onboarding-de-tenant).
 
 ## No código
 
@@ -189,6 +204,6 @@ sequenceDiagram
 - Dinheiro e desafios de segundo fator: [`internal/console/command`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/command) (`call_product.go`)
 - Extensões e licenças: [`web/src/routes/extensions`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/extensions) e [`web/src/routes/licenses`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/licenses)
 - Menu e editor de profiles: [`web/src/lib`](https://github.com/kumi-blocks/mado/tree/develop/web/src/lib) (`nav.ts`, `scopes.ts`) e [`web/src/routes/org`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/org)
-- Pessoas de clientes: [`web/src/routes/ops`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/ops) (`ClientPeoplePage.tsx`)
+- Pessoas de clientes: [`web/src/routes/ops`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/ops) (`ClientPeoplePage.tsx`, `OperatorsPage.tsx`, `RecoveryPanel.tsx`)
 
 Veja também a [visão geral do Mado](/arquitetura/mado/visao-geral) e o [Kagi](/arquitetura/kagi/visao-geral).

@@ -76,9 +76,12 @@ O console lê as marcas de `GET /v1/scopes` para saber quais chamadas pedem o se
 | `kagi:allowlist:read`, `kagi:allowlist:write` | Lista de IPs | `write` com `step_up` |
 | `kagi:messaging:read`, `kagi:messaging:write` | Provedores de email e SMS | `write` com `fresh_mfa`, só pessoa |
 | `kagi:branding:write` | Marca do tenant. Ler a marca não pede escopo | `step_up` |
+| `kagi:recovery:read`, `kagi:recovery:write` | Contato de recuperação do tenant e a recuperação em andamento | só pessoa, `write` com `fresh_mfa` |
 | `kagi:audit:read` | Trilha do Kagi. Com o Kiroku desligado, é o único registro de mudanças de acesso | nenhuma |
 | `kagi:tenants:apply` | Aplicar o estado de um tenant. Só o serviço do Kanri (`service:kanri`) | da plataforma |
 | `kagi:tenants:invite` | Convidar o primeiro admin de um cliente e acompanhar o convite. Só um operador | da plataforma, `fresh_mfa` |
+| `kagi:tenants:recover` | Iniciar a recuperação de um cliente que perdeu os admins, pelo contato que ele registrou. Só um operador | da plataforma, `fresh_mfa` |
+| `kagi:operators:read`, `kagi:operators:confirm` | Ver quem opera a instalação e confirmar o acesso que outro operador deu. Só um operador | da plataforma, `confirm` com `fresh_mfa` |
 | `kagi:domains:release` | Liberar um domínio de email que um cliente verificou, numa disputa. Só um operador | da plataforma, `fresh_mfa` |
 | `kagi:keys:read`, `kagi:keys:write` | Chaves de assinatura. Só um operador | da plataforma, `write` com `step_up` |
 
@@ -151,6 +154,12 @@ Duas regras completam essa:
 
 Só há exceção para quem age em nome do sistema (workers, eventos). O convite do primeiro admin não é uma concessão de quem convida: o Kagi cria a pessoa com `tenant-admin` quando ela aceita o link, e só até alguém entrar nesse tenant (`KAGI-0047`). Nenhuma rota cria app em outro tenant.
 
+### O segundo operador
+
+Um escopo que só um operador pode ter só vale depois que **outro** operador o confirma, em até 24 horas. Não importa de onde ele veio: o profile `platform-operator`, um escopo solto, um profile do tenant que mudou ou uma pessoa reativada. Até lá a pessoa guarda a concessão, e o escopo não entra em `EffectiveScopes` nem no token. Quem pediu não confirma, nem a própria pessoa, que antes precisa ter cadastrado o segundo fator.
+
+Os dois primeiros operadores vêm da configuração (`KAGI_BOOTSTRAP_ADMIN_*` e `KAGI_BOOTSTRAP_SECOND_OPERATOR_*`). `KAGI_SECOND_OPERATOR=off` dispensa o segundo, e o Kagi só o aceita com `DEPLOYMENT_ENV` `local` ou `dev`.
+
 ### O último admin
 
 O Kagi recusa (`last_tenant_admin`, `KAGI-0021`) tirar o `tenant-admin` ou desativar a última pessoa ativa que o tem. Quando o tenant exige SSO, o mesmo vale para a última pessoa com a marca de emergência.
@@ -188,7 +197,7 @@ O token não carrega o profile, só o `scope` resultante. Perder um escopo vale 
 | Base | Sim | Não |
 | `amr` | Sim | Não |
 
-Em todo tenant, o provisionamento cria um app `admin` com os escopos do `tenant-admin` que aceitam app. Com o Kanri em `KAGI_SERVICES`, o tenant da plataforma ganha ainda o app `kanri`, só com `kagi:tenants:apply`: o token dele leva `kumi_caller` `service:kanri`, e é o único que aplica o estado de um tenant. A primeira pessoa da plataforma (`KAGI_BOOTSTRAP_ADMIN_*`) nasce com `tenant-admin` e `platform-operator`.
+O provisionamento cria só o console do tenant. Todo outro app é de quem o criou no tenant ou de um serviço da Kumi. Com o Kanri em `KAGI_SERVICES`, o tenant da plataforma ganha o app `kanri`, só com `kagi:tenants:apply`: o token dele leva `kumi_caller` `service:kanri`, e é o único que aplica o estado de um tenant. As pessoas da plataforma que vêm da configuração (`KAGI_BOOTSTRAP_ADMIN_*` e `KAGI_BOOTSTRAP_SECOND_OPERATOR_*`) nascem com `tenant-admin` e `platform-operator`.
 
 ## Plataforma e cliente
 

@@ -8,7 +8,7 @@ Este fluxo vai da criação do tenant até o primeiro login de quem administra o
 | Serviço | Papel no onboarding |
 |---|---|
 | Kanri | cria o tenant, guarda o contrato e publica o estado |
-| Kagi | cria a organização, o app do console e o app admin do tenant, e depois manda o convite do primeiro admin |
+| Kagi | cria a organização e o app do console, e depois manda o convite do primeiro admin |
 | Kura, Nagare, Kiroku | passam a atender o tenant quando o registro diz `active`; o Kura com o produto contratado, o Nagare e o Kiroku com a extensão ligada |
 | Mado | é a tela que o operador usa para chamar o Kanri e o Kagi |
 
@@ -40,7 +40,9 @@ sequenceDiagram
     W->>G: PUT /v1/tenants/id, versão 2, status active
     G-->>W: 2xx, organização e apps ligados
     Op->>G: POST /v1/tenants/id/invitations
-    G-->>Op: 201, convite enviado por email
+    G-->>Op: 201, à espera de outro operador
+    Op->>G: outro operador: POST .../invitations/id/confirm
+    G-->>Op: 200, convite enviado por email
 ```
 
 ## Passo a passo
@@ -85,16 +87,35 @@ sequenceDiagram
   <Step title="O operador convida o primeiro admin">
     O tenant está ativo, mas ninguém do cliente tem acesso ainda. O operador usa a tela de pessoas de clientes do console (área da plataforma), que chama o Kagi: `POST /v1/tenants/{tenant_id}/invitations`, escopo `kagi:tenants:invite`. Só uma pessoa do tenant de plataforma, com o [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo).
 
-    O corpo traz `username`, `email` e `display_name`. O Kagi manda para o email um **link de uso único**, que vale 72 horas por padrão (`KAGI_INVITATION_TTL`, entre 1 hora e 168 horas). O operador não vê o link nem senha nenhuma: nem a resposta, nem a trilha, nem o log os têm. Sem email configurado na instalação, a rota responde 409 (`KAGI-0048`).
+    O corpo traz `username`, `email` e `display_name`. **Outro operador confirma o email** em até 24 horas (`POST .../invitations/{invitation_id}/confirm`), e só então o Kagi manda para ele um **link de uso único**, que vale 72 horas por padrão (`KAGI_INVITATION_TTL`, entre 1 hora e 168 horas). O operador não vê o link nem senha nenhuma: nem a resposta, nem a trilha, nem o log os têm. Sem email configurado na instalação, a rota responde 409 (`KAGI-0048`).
 
     Um tenant tem um convite por vez, e um novo cancela o anterior. O operador acompanha o convite na lista, reenvia ou cancela. Tudo isso vale só até alguém entrar no tenant, por senha ou por SSO: depois o Kagi responde 409 (`KAGI-0047`, `tenant_entered`), e a primeira entrada fica gravada de vez em `tenants.entered_at`.
 
-    Por ora, a Kumi não recupera o cliente cujo único admin perdeu o acesso. Está planejado um contato de recuperação, que o próprio cliente cadastra antes.
   </Step>
   <Step title="Primeiro login">
     A pessoa abre o link do email, escolhe a senha na página do console e passa a existir no tenant como `tenant-admin`. Depois entra pelo login normal e cadastra o segundo fator, que é obrigatório na organização. A partir daí, o `tenant-admin` do cliente cria os colegas, profiles, apps e provedores de SSO pelo próprio console, sem a Kumi. As [extensões](/arquitetura/kanri/conceitos/extensoes) estão desligadas: ele liga o Kiroku e o Nagare na página **Extensões**, se for usar.
   </Step>
 </Steps>
+
+## O cliente que perdeu os admins
+
+A volta é pelo **contato de recuperação**, que um `tenant-admin` registra antes no console (`PUT /v1/recovery/contact`). Sem contato, a Kumi não tem como dar acesso, e não há exceção.
+
+<Steps>
+  <Step title="O operador inicia">
+    `POST /v1/tenants/{tenant_id}/recovery`, escopo `kagi:tenants:recover`. O operador vê se existe contato, e nunca o endereço. Sem contato, a resposta é 409 (`KAGI-0053`).
+  </Step>
+  <Step title="Os admins são avisados">
+    Todo admin recebe um email, e o contato recebe o link. O link só funciona **72 horas** depois. Até lá, qualquer admin que ainda entre cancela a recuperação pelo console.
+  </Step>
+  <Step title="O contato aceita">
+    Ele escolhe a senha e vira o admin. O segundo fator é cadastrado no primeiro login. O acesso dos admins anteriores é desligado, com aviso por email, e o novo admin religa quem deve continuar. O contato usado sai, e o console pede outro.
+  </Step>
+</Steps>
+
+Trocar ou remover o contato avisa o anterior e os admins, e encerra a recuperação em andamento. Suspender ou fechar o tenant também a encerra.
+
+Numa instalação BYOC, essas rotas de operador não existem. Quem opera a instalação põe um `KAGI_BOOTSTRAP_ADMIN_USERNAME` novo na configuração do Kagi e o reinicia: a pessoa nasce como admin.
 
 <Note>
 Sem `KAGI_URL` configurado no `worker`, o Kanri só avisa, e todo tenant novo fica em `provisioning`. É o comportamento correto em ambiente sem Kagi: os produtos continuam recusando o tenant.
@@ -106,7 +127,9 @@ Sem `KAGI_URL` configurado no `worker`, o Kanri só avisa, e todo tenant novo fi
 |---|---|---|
 | Criar plano e versão | `kanri:plans:write` | sim, recente (10 min) |
 | Criar tenant | `kanri:tenants:write` | sim, recente (10 min) |
-| Convite do primeiro admin | `kagi:tenants:invite` | sim, recente (10 min) |
+| Convite do primeiro admin, e a confirmação dele | `kagi:tenants:invite` | sim, recente (10 min) |
+| Confirmar o acesso de outro operador | `kagi:operators:confirm` | sim, recente (10 min) |
+| Iniciar a recuperação de um cliente | `kagi:tenants:recover` | sim, recente (10 min) |
 
 Os escopos de operador só aceitam `operator`, uma pessoa do tenant de plataforma. O profile `platform-operator` os reúne, e o `platform-viewer` fica só com os de leitura.
 
