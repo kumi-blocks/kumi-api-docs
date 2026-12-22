@@ -5,6 +5,7 @@
 # error table of each service (services/<name>/errors.mdx, codes per route from x-kumi-error-codes) and the whole
 # catalog (erros.mdx, from x-kumi-errors of every service). CHECK=1 only compares and fails when any is out of date.
 set -euo pipefail
+export LC_ALL=C
 
 cd "$(dirname "$0")/.."
 out_dir="$(mktemp -d)"
