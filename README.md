@@ -1,4 +1,4 @@
-# kumi-api-docs
+# Kumi API Docs
 
 A documentação da Kumi, publicada com o [Mintlify](https://mintlify.com): a arquitetura de cada módulo, os fluxos principais com diagramas e a referência das APIs, gerada do contrato que cada serviço serve.
 
