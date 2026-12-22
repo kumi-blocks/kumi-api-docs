@@ -11,7 +11,11 @@ A Kumi separa três coisas:
 | Extensão | `nagare` (eventos e webhooks) e `kiroku` (trilha de auditoria) | vem com qualquer produto; o cliente liga e desliga |
 | Plataforma | `kagi`, `kanri`, `mado` | não aparece em contrato |
 
-O plano só põe limites numa extensão, no bloco `extensions` da versão do plano. Uma extensão dentro de `products` é recusada. Um tenant novo nasce com o Kiroku **ligado** e o Nagare **desligado**.
+O plano só põe limites numa extensão, no bloco `extensions` da versão do plano. Uma extensão dentro de `products` é recusada. Um tenant novo na nuvem da Kumi (`saas`) nasce com **todas as extensões desligadas**: o cliente liga o que vai usar.
+
+<Warning>
+Até o cliente ligar o Kiroku, o que as pessoas e os apps dele fazem não entra na trilha, e esse período não se recupera. As [exceções](#as-exceções-do-kiroku) continuam entrando.
+</Warning>
 
 ## Quem liga e desliga
 
@@ -32,7 +36,7 @@ A resposta traz `enabled` (agora), `desired` (o que foi pedido), `effective_at` 
 
 Ligar e desligar valem no `effective_at`, 2 minutos depois do pedido. É mais que os 90 s que um registro leva para ser dado como velho, então todo consumidor em dia conhece a mudança antes dela valer.
 
-O registro de tenants leva os períodos em que a extensão esteve ligada (`windows`, com `from` e `to`), ou `always_on` onde não há chave:
+O registro de tenants leva os períodos em que a extensão esteve ligada (`windows`, com `from` e `to`), ou `always_on` onde não há chave. Numa extensão que nunca foi ligada, `windows` é vazio. Um exemplo com o Kiroku ligado e o Nagare já desligado:
 
 ```json
 "extensions": {

@@ -141,6 +141,7 @@ Todas as rotas ficam sob `/kanri/v1`. Cada rota exige exatamente um escopo, e to
 |---|---|---|
 | `POST /kanri/v1/plans`, `POST /kanri/v1/plans/{plan_id}/versions` | `kanri:plans:write` | operador |
 | `GET /kanri/v1/plans`, `GET /kanri/v1/plans/{plan_id}` | `kanri:plans:read` | operador |
+| `GET /kanri/v1/catalog`: os produtos que se vendem e as extensões, o que uma versão de plano aceita | `kanri:plans:read` | operador |
 | `POST /kanri/v1/tenants`, `PUT /kanri/v1/tenants/{tenant_id}/contract` | `kanri:tenants:write` | operador |
 | `GET /kanri/v1/tenants`, `GET /kanri/v1/tenants/{tenant_id}` | `kanri:tenants:read` | operador |
 | `POST .../{tenant_id}/suspend`, `/reactivate`, `/close`, `/close/approve` | `kanri:tenants:lifecycle` | operador |
@@ -173,7 +174,7 @@ O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo
 
 | Serviço | Direção | Para quê |
 |---|---|---|
-| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com client credentials e escopo `kagi:tenants:write`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
+| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com o app do Kanri (`<tenant da plataforma>.kanri`, o único que o Kagi aceita nessa rota) e escopo `kagi:tenants:write`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
 | Postgres | Kanri usa | estado do Kanri; `DATABASE_MIGRATION_URL` opcional para as migrações |
 | Kafka | Kanri publica | `kanri.tenant.v1` e `kanri.audit.v1` |
 | Kura, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |

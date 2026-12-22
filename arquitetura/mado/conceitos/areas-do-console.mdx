@@ -92,11 +92,13 @@ A página **Extensões** (`/extensions`) mostra o Kiroku e o Nagare, o estado de
 
 A página fica só para leitura sem o escopo `kanri:extensions:write`, com a organização fora de `active` e em conta `byoc`. No console da instalação do cliente, ela só diz se cada extensão está instalada.
 
-Com o Nagare desligado, os itens dele somem do menu e a visão geral esconde os webhooks. Quem abre o endereço direto vê que o Nagare está desligado. Com o Kiroku desligado, a trilha continua legível e a tela avisa.
+Com o Nagare desligado, os itens dele somem do menu e a visão geral esconde os webhooks. Quem abre o endereço direto vê que o Nagare está desligado. Com o Kiroku desligado, a trilha continua legível e a tela avisa. A visão geral também avisa que o que as pessoas e os apps fazem não está sendo gravado, com um link para a página. É assim que um cliente novo começa.
 
 ## Tenants e planos
 
-Na área `platform`, o operador cria um tenant escolhendo onde ele roda: na nuvem da Kumi (`saas`) ou em instalação própria (`byoc`). O tipo não muda depois. O fim do contrato é obrigatório em `byoc`, porque data a licença. No plano, as extensões só recebem limites.
+Na área `platform`, o operador cria um tenant escolhendo onde ele roda: na nuvem da Kumi (`saas`) ou em instalação própria (`byoc`). O tipo não muda depois. O fim do contrato é obrigatório em `byoc`, porque data a licença. Antes de criar, ou de trocar o contrato, a tela mostra o que a versão do plano dá: produtos, limites e medidores.
+
+O editor de uma versão de plano monta a lista de produtos e a de extensões com o catálogo do Kanri (`GET /kanri/v1/catalog`), então um produto novo aparece sem mudar o console. As extensões só recebem limites.
 
 Na página do tenant, o operador vê as extensões e não consegue ligar nem desligar.
 

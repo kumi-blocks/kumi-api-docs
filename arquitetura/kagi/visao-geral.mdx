@@ -155,7 +155,7 @@ Independentes dessa lista, os workers de partida e periódicos rodam sempre que 
 | Postgres | Os dois schemas | Sim |
 | Kafka (`KAFKA_BROKERS`) | Outbox e leitura de revogações e rotações pela API do próprio Kagi | Sim |
 | Porta de chaves (`KEYS_PROVIDER`, `KEYS_SIGNING_RING`) | Assinar tokens e cifrar segredos: local, Vault ou KMS | Sim |
-| Kanri | Empurra o estado de cada tenant em `PUT /v1/tenants/{tenant_id}`; sem ele, o Kagi provisiona sozinho só o tenant da plataforma | Não |
+| Kanri | Empurra o estado de cada tenant em `PUT /v1/tenants/{tenant_id}`, com o app `<tenant da plataforma>.kanri`, que o Kagi cria na subida com `KAGI_KANRI_SECRET`. Só esse app chama a rota; sem ele, o Kagi provisiona sozinho só o tenant da plataforma | Não |
 | Mado | É o cliente de login; o Kagi confia nas chaves de `KAGI_CONSOLE_JWKS_URI` | Para ter console |
 | `kumi-storage` (`KAGI_BRANDING_BUCKET`) | Logo do tenant; sem o bucket, o upload fica desligado | Não |
 | Email do ambiente (`KAGI_PASSWORD_RESET_EMAIL`) | Link de recuperação de senha; `off` por padrão | Não |

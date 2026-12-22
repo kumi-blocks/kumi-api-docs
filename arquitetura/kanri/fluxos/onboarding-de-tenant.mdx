@@ -55,7 +55,7 @@ sequenceDiagram
     Na mesma transação ele grava:
 
     - o tenant, com um id UUIDv7 gerado pelo Kanri (é o `tid` dos tokens e dos dados), `status = provisioning` e `version = 1`;
-    - os produtos resolvidos (o plano com as exceções aplicadas) e as duas [extensões](/arquitetura/kanri/conceitos/extensoes): o Kiroku ligado e o Nagare desligado;
+    - os produtos resolvidos (o plano com as exceções aplicadas) e as duas [extensões](/arquitetura/kanri/conceitos/extensoes): desligadas no `saas`, sempre ligadas (`always_on`) onde não há chave;
     - o evento `kanri.tenant.created.v1` no outbox;
     - o fato de auditoria `tenant.created`;
     - o pedido de estado ao Kagi: `identity_desired_version = 1`.
@@ -70,7 +70,7 @@ sequenceDiagram
 
     A chamada é idempotente por versão. O Kagi responde 2xx quando aplica, ou 409 com `applied_version` quando já tem essa versão ou uma maior; o Kanri trata os dois como aplicado. Se o Kagi estiver fora ou recusar, o tenant fica em `provisioning`, o erro vai para `identity.last_error` em `GET /kanri/v1/tenants/{tenant_id}` e a nova tentativa vem com recuo de 1 s até 5 min.
 
-    O Kagi só aceita esta chamada de um token do tenant de plataforma, e recusa o próprio tenant de plataforma como alvo.
+    O Kagi só aceita esta chamada do app do Kanri (`<tenant da plataforma>.kanri`): uma pessoa ou outro app recebe 403, mesmo com o escopo. Ele também recusa o próprio tenant de plataforma como alvo.
   </Step>
   <Step title="O tenant vira active">
     Quando o Kagi confirma a primeira versão, o Kanri passa o tenant para `active` **na mesma transação** que grava a versão aplicada: sobe `version` para 2, grava `tenant.activated` e o evento `kanri.tenant.activated.v1`, e pede ao Kagi a organização ligada (`identity_desired_version = 2`). O ator desse passo é o `system` `kanri`, não uma pessoa.
@@ -90,7 +90,7 @@ sequenceDiagram
     Enquanto a pessoa não fez o primeiro login, o operador pode listar os onboardings que a plataforma emitiu, reemitir a senha ou cancelar. Depois do primeiro login a pessoa é do cliente, e a plataforma não a enxerga mais.
   </Step>
   <Step title="Primeiro login">
-    A pessoa entra com a senha temporária, é obrigada a trocá-la e cadastra o segundo fator, que é obrigatório na organização. A partir daí, o `tenant-admin` do cliente cria os colegas, profiles, apps e provedores de SSO pelo próprio console, sem a Kumi.
+    A pessoa entra com a senha temporária, é obrigada a trocá-la e cadastra o segundo fator, que é obrigatório na organização. A partir daí, o `tenant-admin` do cliente cria os colegas, profiles, apps e provedores de SSO pelo próprio console, sem a Kumi. As [extensões](/arquitetura/kanri/conceitos/extensoes) estão desligadas: ele liga o Kiroku e o Nagare na página **Extensões**, se for usar.
   </Step>
 </Steps>
 
