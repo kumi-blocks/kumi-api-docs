@@ -9,7 +9,7 @@ Este fluxo vai da criação do tenant até o primeiro login de quem administra o
 |---|---|
 | Kanri | cria o tenant, guarda o contrato e publica o estado |
 | Kagi | cria a organização, o app do console e o app admin do tenant, e depois cria as primeiras pessoas |
-| Produtos (Kura, Nagare, Kiroku) | passam a atender o tenant quando o registro diz `active` e o produto está contratado |
+| Kura, Nagare, Kiroku | passam a atender o tenant quando o registro diz `active`; o Kura com o produto contratado, o Nagare e o Kiroku com a extensão ligada |
 | Mado | é a tela que o operador usa para chamar o Kanri e o Kagi |
 
 Quem faz o onboarding é um **operador da Kumi**, com token do tenant de plataforma. O Kanri não cria nada dentro dos produtos: com RLS por `tenant_id` (ADR 21), um tenant novo não exige schema, banco nem job em Kura, Nagare ou Kiroku.
@@ -25,18 +25,18 @@ sequenceDiagram
     participant W as Kanri worker
     participant T as kanri.tenant.v1
     participant G as Kagi
-    participant P as Produtos
+    participant P as Kura, Nagare, Kiroku
 
     Op->>K: POST /kanri/v1/tenants com plano e versão
     K->>DB: tenant em provisioning, evento created, fato de auditoria
     K-->>Op: 201 com o tenant e o id
     W->>T: publica created
-    T-->>P: status provisioning, produtos recusam o tenant
+    T-->>P: status provisioning, recusam o tenant
     W->>G: PUT /v1/tenants/id, versão 1, status provisioning
     G-->>W: 2xx, organização criada e desligada
     W->>DB: versão aplicada, status active, evento activated
     W->>T: publica activated
-    T-->>P: status active, produtos contratados atendem
+    T-->>P: status active, atendem o contratado e o que está ligado
     W->>G: PUT /v1/tenants/id, versão 2, status active
     G-->>W: 2xx, organização e apps ligados
     Op->>G: POST /v1/tenants/id/onboarding/people
@@ -50,12 +50,12 @@ sequenceDiagram
     Antes de criar o tenant, o catálogo precisa ter o plano e uma versão dele (`POST /kanri/v1/plans` e `POST /kanri/v1/plans/{plan_id}/versions`, escopo `kanri:plans:write`). Uma versão publicada nunca muda. O que o plano contém está em [licenciamento](/arquitetura/kanri/fluxos/licenciamento) e em [tenants e produtos](/arquitetura/kanri/conceitos/tenants-e-produtos).
   </Step>
   <Step title="O operador cria o tenant">
-    `POST /kanri/v1/tenants`, escopo `kanri:tenants:write`, com `Idempotency-Key`. O corpo traz `name` (1 a 200 caracteres), `plan_id`, `plan_version` e, se houver, `overrides` por produto. O Kanri confere que a versão do plano existe e que cada exceção é de um produto que o plano tem.
+    `POST /kanri/v1/tenants`, escopo `kanri:tenants:write`, com `Idempotency-Key`. Pede [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo). O corpo traz `name` (1 a 200 caracteres), `plan_id`, `plan_version`, `kind` (`saas`, o padrão, ou `byoc`), `contract_ends_on` (obrigatório no `byoc`) e, se houver, `overrides` por produto. O Kanri confere que a versão do plano existe e que cada exceção é de um produto que o plano tem.
 
     Na mesma transação ele grava:
 
     - o tenant, com um id UUIDv7 gerado pelo Kanri (é o `tid` dos tokens e dos dados), `status = provisioning` e `version = 1`;
-    - os entitlements já resolvidos: o plano com as exceções aplicadas, mais `nagare` e `kiroku`, que entram em todo tenant com algum produto contratado;
+    - os produtos resolvidos (o plano com as exceções aplicadas) e as duas [extensões](/arquitetura/kanri/conceitos/extensoes): o Kiroku ligado e o Nagare desligado;
     - o evento `kanri.tenant.created.v1` no outbox;
     - o fato de auditoria `tenant.created`;
     - o pedido de estado ao Kagi: `identity_desired_version = 1`.
@@ -63,10 +63,10 @@ sequenceDiagram
     A resposta é `201` com o tenant. Repetir a chamada com a mesma `Idempotency-Key` devolve a mesma resposta, e outro corpo com a mesma chave é recusado.
   </Step>
   <Step title="Os produtos veem o tenant, e recusam">
-    O `worker` publica `created` em `kanri.tenant.v1`. Os produtos carregam o registro e aplicam o `Gate` da `kumi-tenancy`: tenant em `provisioning` recebe 401 `KUMI-0013`. Um tenant só é atendido quando está `active` **e** o produto está no mapa `products`; fora dele, a resposta é 403 `KUMI-0003`.
+    O `worker` publica `created` em `kanri.tenant.v1`. Os produtos carregam o registro e aplicam o `Gate` da `kumi-tenancy`: tenant em `provisioning` recebe 401 `KUMI-0013`. Um tenant só é atendido quando está `active` **e** o produto está no mapa `products` (senão, 403 `KUMI-0003`) ou a extensão está ligada (senão, 403 `KUMI-0018`).
   </Step>
   <Step title="O Kagi cria a organização">
-    O laço `identity-reconcile` pega o tenant e chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}`, usando client credentials e o escopo `kagi:tenants:write`. Com `status = provisioning`, o Kagi cria a organização do tenant no provedor de identidade (com MFA obrigatório), o app do console e o app admin, **todos desligados**.
+    O laço `identity-reconcile` pega o tenant e chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (os produtos e as extensões disponíveis, ligadas ou não), usando client credentials e o escopo `kagi:tenants:write`. Com `status = provisioning`, o Kagi cria a organização do tenant no provedor de identidade (com MFA obrigatório), o app do console e o app admin, **todos desligados**.
 
     A chamada é idempotente por versão. O Kagi responde 2xx quando aplica, ou 409 com `applied_version` quando já tem essa versão ou uma maior; o Kanri trata os dois como aplicado. Se o Kagi estiver fora ou recusar, o tenant fica em `provisioning`, o erro vai para `identity.last_error` em `GET /kanri/v1/tenants/{tenant_id}` e a nova tentativa vem com recuo de 1 s até 5 min.
 
@@ -75,12 +75,12 @@ sequenceDiagram
   <Step title="O tenant vira active">
     Quando o Kagi confirma a primeira versão, o Kanri passa o tenant para `active` **na mesma transação** que grava a versão aplicada: sobe `version` para 2, grava `tenant.activated` e o evento `kanri.tenant.activated.v1`, e pede ao Kagi a organização ligada (`identity_desired_version = 2`). O ator desse passo é o `system` `kanri`, não uma pessoa.
 
-    O `worker` publica `activated`. A partir daí, cada produto contratado passa a atender o tenant, sem nenhuma chamada ao Kanri.
+    O `worker` publica `activated`. A partir daí, o contratado passa a atender o tenant, sem nenhuma chamada ao Kanri.
   </Step>
   <Step title="O Kagi liga a organização">
     O reconciliador envia a versão 2 com `status = active`. O Kagi liga a organização e os apps. Um app só é criado quando falta; um existente não é recriado.
 
-    O Kagi também usa a lista de produtos: ele recusa dar a uma pessoa um escopo de produto que o tenant não contratou (`KUMI-0003`).
+    O Kagi também usa a lista `products`: ele recusa dar a uma pessoa um escopo do que o tenant não tem (`KUMI-0003`).
   </Step>
   <Step title="O operador cria as primeiras pessoas">
     O tenant está ativo, mas ninguém do cliente tem acesso ainda. O operador usa a tela de pessoas de clientes do console (área da plataforma), que chama o Kagi: `POST /v1/tenants/{tenant_id}/onboarding/people`, escopo `kagi:tenants:onboard`. O token precisa provar MFA e ser do tenant de plataforma.
@@ -102,21 +102,21 @@ Sem `KAGI_URL` configurado no `worker`, o Kanri só avisa, e todo tenant novo fi
 
 | Passo | Escopo | Exige MFA |
 |---|---|---|
-| Criar plano e versão | `kanri:plans:write` | não |
-| Criar tenant | `kanri:tenants:write` | não |
+| Criar plano e versão | `kanri:plans:write` | sim, recente (10 min) |
+| Criar tenant | `kanri:tenants:write` | sim, recente (10 min) |
 | Onboarding das pessoas | `kagi:tenants:onboard` | sim, conferido no Kagi |
 
 Os escopos de operador são `platform_only`: só o tenant de plataforma os recebe. O profile `platform-operator` os reúne, e o `platform-viewer` fica só com os de leitura.
 
 ## Estados do Kagi atrás do Kanri
 
-O Kanri guarda, por tenant, até onde o Kagi está: `identity.desired_version`, `identity.applied_version`, `identity.attempts`, `identity.pending_since` e `identity.last_error`. Qualquer mudança que afeta o Kagi (estado ou lista de produtos) sobe a versão desejada na mesma transação da mudança. O reconciliador pega até 50 tenants por vez, com `FOR UPDATE SKIP LOCKED` e uma concessão de 30 segundos, e chama o Kagi **fora** de qualquer transação. Só grava o resultado se a versão desejada não se moveu no meio; se se moveu, tenta de novo.
+O Kanri guarda, por tenant, até onde o Kagi está: `identity.desired_version`, `identity.applied_version`, `identity.attempts`, `identity.pending_since` e `identity.last_error`. Qualquer mudança que afeta o Kagi (estado ou lista de produtos e extensões disponíveis) sobe a versão desejada na mesma transação da mudança. O reconciliador pega até 50 tenants por vez, com `FOR UPDATE SKIP LOCKED` e uma concessão de 30 segundos, e chama o Kagi **fora** de qualquer transação. Só grava o resultado se a versão desejada não se moveu no meio; se se moveu, tenta de novo.
 
 Duas métricas medem esse atraso: `kanri_identity_pending` (tenants atrás) e `kanri_identity_oldest_pending_seconds` (idade do mais antigo).
 
 ## Depois do onboarding
 
-O mesmo caminho de estado serve ao resto do ciclo de vida. Suspender, reativar e encerrar gravam o evento na mesma transação da mudança, então os produtos recusam o tenant em segundos mesmo se o Kagi estiver fora. O Kagi segue depois e, ao sair de `active`, desliga a organização e revoga os tokens do tenant. Encerrar exige dois operadores diferentes, os dois com MFA, em até 24 horas. Veja o ciclo completo em [tenants e produtos](/arquitetura/kanri/conceitos/tenants-e-produtos).
+O mesmo caminho de estado serve ao resto do ciclo de vida. Suspender, reativar e encerrar gravam o evento na mesma transação da mudança, então os produtos recusam o tenant em segundos mesmo se o Kagi estiver fora. O Kagi segue depois e, ao sair de `active`, desliga a organização e revoga os tokens do tenant. Encerrar exige dois operadores diferentes, os dois com MFA recente, em até 24 horas. Veja o ciclo completo em [tenants e produtos](/arquitetura/kanri/conceitos/tenants-e-produtos).
 
 ## No código
 
