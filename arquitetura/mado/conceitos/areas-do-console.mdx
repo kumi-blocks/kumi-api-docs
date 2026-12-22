@@ -1,9 +1,9 @@
 ---
 title: "Áreas, escopos e profiles no console"
-description: "Como o Mado decide o que cada pessoa vê: a área da sessão, o menu por contratado, instalado e permitido, os escopos e profiles, e o onboarding das pessoas de um cliente."
+description: "Como o Mado decide o que cada pessoa vê: a área da sessão, o menu por contratado, instalado e permitido, as telas de extensões, tenants e licenças, os escopos e profiles, e o onboarding."
 ---
 
-O console é o mesmo para todos, mas cada pessoa vê um menu diferente. O que decide isso são a área da sessão, o que o tenant contratou, o que está instalado e os escopos do token da pessoa. As decisões estão nos ADRs [32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md), [26](https://github.com/kumi-blocks/architecture/blob/develop/adr/26-profiles-do-tenant-e-profiles-da-plataforma.md) e [29](https://github.com/kumi-blocks/architecture/blob/develop/adr/29-onboarding-das-pessoas-de-um-cliente.md).
+O console é o mesmo para todos, mas cada pessoa vê um menu diferente. O que decide isso são a área da sessão, o que o tenant contratou, as extensões ligadas, o que está instalado e os escopos do token da pessoa. As decisões estão nos ADRs [32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md), [26](https://github.com/kumi-blocks/architecture/blob/develop/adr/26-profiles-do-tenant-e-profiles-da-plataforma.md) e [29](https://github.com/kumi-blocks/architecture/blob/develop/adr/29-onboarding-das-pessoas-de-um-cliente.md).
 
 Os escopos, os profiles e as pessoas são do Kagi. O Mado só os lê e mostra, e o produto continua sendo o dono da autorização.
 
@@ -14,11 +14,11 @@ A área vem do `tid` da sessão, nunca de uma escolha da pessoa. No login, se o 
 | | Área `tenant` | Área `platform` |
 |---|---|---|
 | Quem | pessoas de um cliente | operadores da Kumi |
-| Serviços que o proxy aceita | Kagi e Kanri sempre, e Kura, Nagare e Kiroku quando contratados e instalados | só Kagi e Kanri |
-| Produtos no `/bff/me` | lista de produtos com `installed`, `contracted` e `usage_blocked` | lista vazia |
+| Serviços do menu | Kagi e Kanri sempre; os produtos contratados e as extensões, se instalados | Kagi, Kanri e Kiroku |
+| `products` e `extensions` no `/bff/me` | as duas listas | listas vazias |
 | Contrato lido | o do próprio tenant (Kanri ou arquivo) | não é lido |
 
-O operador da Kumi nunca chega a dado de cliente pelo console. Isso é imposto no BFF (`domain.IsReachable`): uma chamada da área `platform` a Kura, Nagare ou Kiroku responde `404` com `MADO-0004`, mesmo que o produto também recusasse o token. Não há personificação.
+O operador da Kumi nunca chega a dado de cliente pelo console. Isso é imposto no BFF (`domain.IsReachable`): uma chamada da área `platform` a Kura ou Nagare responde `404` com `MADO-0004`, mesmo que o produto também recusasse o token. O Kiroku entra na área `platform` só para a trilha dos atos da própria Kumi. Não há personificação.
 
 ## O que o menu mostra
 
@@ -26,7 +26,7 @@ A SPA monta o menu pelo `GET /bff/me`. A lista `operations` (formato `<serviço>
 
 ```mermaid
 flowchart LR
-  C["Contratado: Kanri ou tenants.json"] --> V["Serviços visíveis"]
+  C["Contratado e extensões: Kanri ou tenants.json"] --> V["Serviços visíveis"]
   I["Instalado: MADO_UPSTREAM_*_URL"] --> V
   A["Área da sessão"] --> V
   V --> T["Token de cada serviço visível"]
@@ -36,7 +36,7 @@ flowchart LR
   O --> M["Menu e botões da SPA"]
 ```
 
-1. **Serviços visíveis** (`domain.ListVisibleServices`). Na área `tenant`: Kagi e Kanri sempre, mais cada serviço contratado e instalado. Na área `platform`: só Kagi e Kanri.
+1. **Serviços visíveis** (`domain.ListVisibleServices`). Na área `tenant`: Kagi e Kanri sempre, mais cada produto contratado e instalado e cada extensão instalada. Uma extensão desligada continua aqui, para a tela dizer que está desligada e a trilha seguir legível. Na área `platform`: Kagi, Kanri e Kiroku.
 2. **Token por serviço.** Para cada serviço visível, o Mado obtém o token do produto (ou usa o guardado) e lê os escopos dele.
 3. **Operações.** Uma operação do catálogo entra em `operations` quando não exige escopo ou quando o escopo dela está no token daquele serviço.
 
@@ -47,6 +47,9 @@ Se o contrato não puder ser lido, a resposta traz `contract_unavailable: true` 
 | Campo | Para quê |
 |---|---|
 | `area`, `tenant_id`, `tenant_name`, `user` | quem é a sessão. O nome do tenant vem do contrato, e fica vazio na área `platform` |
+| `tenant_kind`, `own_installation` | `saas`, `byoc` ou `platform`, e se este console roda na instalação do próprio cliente (`MADO_CONTRACT_SOURCE=file`) |
+| `products` | cada produto com `installed`, `contracted` e `usage_blocked` |
+| `extensions` | cada extensão com `installed`, `enabled` e `always_on` |
 | `mfa`, `mfa_required` | a sessão provou o segundo fator, e o tenant o exige (lido do token do Kagi) |
 | `csrf_token`, `expires_at` | o token dos `POST` e o fim da sessão |
 | `scopes` | todos os escopos da pessoa nos produtos que a sessão alcança. O editor de profiles se limita a eles |
@@ -55,16 +58,17 @@ Se o contrato não puder ser lido, a resposta traz `contract_unavailable: true` 
 
 ### Menu principal e configurações
 
-O menu fica em `web/src/lib/nav.ts`. Cada item aponta para uma operação e só aparece com essa operação em `operations`. Uma página sem permissão de leitura some, e um botão sem permissão de escrita fica desabilitado.
+O menu fica em `web/src/lib/nav.ts`. Um item aparece quando a sessão pode chamar a operação dele. Alguns dependem também do tipo de conta. Uma página sem permissão de leitura some, e um botão sem permissão de escrita fica desabilitado.
 
 | Seção | Itens (operação que libera) |
 |---|---|
 | Início | visão geral (sempre) |
 | Ledger | ledgers, ativos, titulares, holds (`kura.list*`) |
-| Eventos | assinaturas e stream (`nagare.listSubscriptions`, `nagare.listEvents`) |
-| Auditoria | trilha (`kiroku.listEntries`); trilha da plataforma (`kagi.listAudit`, só na área `platform`) |
+| Eventos | webhooks e stream (`nagare.listSubscriptions`, `nagare.listEvents`). Somem com o Nagare desligado |
+| Auditoria | trilha (`kiroku.listEntries`), que continua com a marca **Off** quando o Kiroku está desligado; mudanças de acesso, a trilha do Kagi (`kagi.listAudit`, só na área `platform`) |
 | Acesso | equipe, profiles, apps (`kagi.listUsers`, `kagi.listProfiles`, `kagi.listApps`) |
-| Operação | tenants, planos, pessoas de clientes, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listOnboardings`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
+| Organização | extensões (`kanri.getOwnTenant`, ou a instalação do cliente), só na área `tenant`; licenças (`kanri.listOwnLicenses`, conta `byoc` no console da Kumi); licença (`kura.getLicense`, console da instalação) |
+| Operação | tenants, planos, pessoas de clientes, licenças, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listOnboardings`, `kanri.listLicenses`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
 
 O que se configura uma vez e muda pouco fica no diálogo de Configurações (`?settings=<seção>` abre em qualquer página):
 
@@ -74,16 +78,53 @@ O que se configura uma vez e muda pouco fica no diálogo de Configurações (`?s
 | Marca | `kagi.updateBranding` |
 | Segurança | qualquer das operações de MFA, lista de IPs, política de senha, recuperação, provedores de identidade, domínios ou política de login |
 | Notificações | `kagi.getEmailProvider` ou `kagi.getSmsProvider` |
-| Produtos | só na área `tenant` |
-| Auditoria | `kiroku.getSettings` |
+| Produtos e contrato | só na área `tenant`. Lista os produtos; as extensões têm página própria |
+| Retenção da auditoria | `kiroku.getSettings`. Com o Kiroku desligado, não dá para mudar |
+
+## Extensões
+
+A página **Extensões** (`/extensions`) mostra o Kiroku e o Nagare, o estado de cada um e os limites do plano. Quem liga e desliga é o admin do cliente (ADR 41).
+
+- Pede um motivo, que fica na trilha.
+- Pede o [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo).
+- A mudança vale 2 minutos depois. A tela mostra a hora.
+- Antes de desligar, a tela diz o que para e o que não se recupera.
+
+A página fica só para leitura sem o escopo `kanri:extensions:write`, com a organização fora de `active` e em conta `byoc`. No console da instalação do cliente, ela só diz se cada extensão está instalada.
+
+Com o Nagare desligado, os itens dele somem do menu e a visão geral esconde os webhooks. Quem abre o endereço direto vê que o Nagare está desligado. Com o Kiroku desligado, a trilha continua legível e a tela avisa.
+
+## Tenants e planos
+
+Na área `platform`, o operador cria um tenant escolhendo onde ele roda: na nuvem da Kumi (`saas`) ou em instalação própria (`byoc`). O tipo não muda depois. O fim do contrato é obrigatório em `byoc`, porque data a licença. No plano, as extensões só recebem limites.
+
+Na página do tenant, o operador vê as extensões e não consegue ligar nem desligar.
+
+## Licenças
+
+O desenho está no [ADR 39](https://github.com/kumi-blocks/architecture/blob/develop/adr/39-licenca-emitida-e-guardada-pelo-kanri.md) e em [licenciamento](/arquitetura/kanri/fluxos/licenciamento).
+
+**Operador.** **Operação > Licenças** lista as licenças vencidas e as que vencem logo (60 dias por padrão). A visão geral avisa. A licença da própria Kumi tem um atalho ali. Na página de um tenant `byoc` ou `platform`, o operador:
+
+1. baixa o rascunho do contrato atual;
+2. assina fora do console, com o `kumi-license`, onde a chave está;
+3. registra o `license.jwt` assinado, com um motivo.
+
+Também baixa o pacote e cancela uma licença, com motivo. Cancelar tira o pacote do download, mas não revoga o arquivo já instalado. Emitir pede o tenant `active`. Registrar e cancelar pedem o segundo fator recente.
+
+**Cliente `byoc`, no console da Kumi.** A conta dele alcança só Kagi, Kanri e Kiroku: os produtos rodam na instalação dele. A página **Licenças** mostra a licença atual, baixa o pacote, ensina a instalar e lista as anteriores.
+
+**Console da instalação do cliente.** A página **Licença** mostra a licença instalada, lida do Kura da própria instalação. Nada ali chama a Kumi. Ela avisa quando o `license.jwt` e o `tenants.json` não são do mesmo pacote.
+
+Nos dois consoles, a visão geral do cliente avisa quando a licença está para vencer ou venceu.
 
 ## Escopos
 
 O escopo é a permissão de uma operação, no formato `<módulo>:<recurso>:<ação>`. Quem os define é o produto, no `x-kumi-scopes` do próprio OpenAPI, e o Kagi serve o catálogo em `GET /v1/scopes`. O Mado usa os escopos de três jeitos.
 
-**O catálogo de operações.** Na subida, o Mado lê cada contrato em `contracts/` e liga cada operação ao escopo que ela exige. Fica de fora a operação pública, a que aceita mais de um escopo e a que pede outro tipo de credencial que não o token da pessoa. `GET /bff/catalog` devolve, para a área da sessão, cada operação com o escopo e se ela pede segundo fator. A SPA usa isso para a prévia do editor de profiles.
+**O catálogo de operações.** Na subida, o Mado lê cada contrato em `contracts/` e liga cada operação ao escopo que ela exige e às marcas dele. Fica de fora a operação pública, a que aceita mais de um escopo e a que pede outro tipo de credencial que não o token da pessoa. `GET /bff/catalog` devolve, para a área da sessão, cada operação com o escopo, `step_up` e `fresh_mfa`. A SPA usa isso no aviso de segundo fator e na prévia do editor de profiles.
 
-**O segundo fator antes de enviar.** O Mado confere a marca `money` ou `step_up` do escopo nas cópias dos contratos e no `GET /v1/scopes` do Kagi, relido a cada 10 min. Sem `mfa` no `amr` e com o segundo fator exigido pelo tenant, a chamada nem sai: `MADO-0001`. Há duas exceções, em que quem decide é o serviço: as marcas do Kagi, que ele confere em cada comando, e `fresh_mfa`, porque só o serviço sabe a idade do último fator. Nesse caso a tela avisa antes de enviar. O fluxo está em [login no console](/arquitetura/mado/fluxos/login-no-console).
+**O segundo fator.** Antes de enviar, o BFF só barra dinheiro (marca `money`): sem `mfa` no `amr` e com o segundo fator exigido pelo tenant, a chamada nem sai, com `MADO-0001`. As marcas `step_up` e `fresh_mfa` quem impõe é a API de cada serviço. A tela só avisa antes. O fluxo está em [login no console](/arquitetura/mado/fluxos/login-no-console).
 
 **O escopo de base.** O Kagi marca alguns escopos com `baseline`, que toda pessoa tem (pelo ADR 32, hoje só `kanri:tenant:read`, o que o console usa para ler o contrato). O editor de profiles mostra o escopo de base marcado e travado e nunca o manda no corpo do profile.
 
@@ -138,7 +179,7 @@ sequenceDiagram
 - **Senha temporária.** A resposta traz a senha uma vez. A tela a mostra com o endereço do console (a origem em que ela está aberta) para o operador entregar. O Kagi não a devolve de novo, e `reissueTemporaryPassword` emite outra.
 - **Estados.** Cada pessoa aparece como `pending`, `expired`, `activated` ou `cancelled`. Reemitir e cancelar só valem enquanto a pessoa ainda não entrou (`pending` ou `expired`).
 - **Primeiro login.** É o login normal. O Kagi manda trocar a senha temporária antes de cadastrar o segundo fator, e a pessoa entra na área `tenant` do cliente. Senha temporária vencida é `MADO-0012`.
-- **Segundo fator do operador.** As quatro operações pedem o segundo fator antes de enviar, porque a marca é do escopo `kagi:tenants:onboard`. Sem `mfa` na sessão, o Mado devolve `MADO-0001` e o operador entra de novo.
+- **Segundo fator do operador.** O escopo `kagi:tenants:onboard` pede o segundo fator. A tela avisa antes, e quem recusa é o Kagi. A recusa vira `MADO-0001` e o operador entra de novo.
 
 A senha temporária deixa de valer no primeiro login, que a troca. O [ADR 29](https://github.com/kumi-blocks/architecture/blob/develop/adr/29-onboarding-das-pessoas-de-um-cliente.md) explica por que o operador não usa uma credencial de plataforma dentro do tenant do cliente.
 
@@ -146,7 +187,8 @@ A senha temporária deixa de valer no primeiro login, que a troca. O [ADR 29](ht
 
 - Áreas e capacidades: [`internal/console/domain`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/domain) (`capabilities.go`) e [`internal/console/query`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/query)
 - Catálogo de operações: [`internal/console/adapters/openapi`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/adapters/openapi)
-- Marcas do Kagi: [`internal/console/command`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/command) (`scope_marks.go`)
+- Dinheiro e desafios de segundo fator: [`internal/console/command`](https://github.com/kumi-blocks/mado/tree/develop/internal/console/command) (`call_product.go`)
+- Extensões e licenças: [`web/src/routes/extensions`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/extensions) e [`web/src/routes/licenses`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/licenses)
 - Menu e editor de profiles: [`web/src/lib`](https://github.com/kumi-blocks/mado/tree/develop/web/src/lib) (`nav.ts`, `scopes.ts`) e [`web/src/routes/org`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/org)
 - Pessoas de clientes: [`web/src/routes/ops`](https://github.com/kumi-blocks/mado/tree/develop/web/src/routes/ops) (`ClientPeoplePage.tsx`)
 

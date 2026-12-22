@@ -3,7 +3,7 @@ title: "Mado: visão geral"
 description: "O console web da Kumi: o BFF em Go, a SPA, a sessão no Postgres e como o Mado fala com Kagi, Kanri, Kura, Nagare e Kiroku."
 ---
 
-O Mado é o console web da Kumi. É por ele que o admin de um cliente gerencia equipe, apps, login, ledger, eventos e auditoria, e que o operador da Kumi gerencia tenants e planos. O desenho está no [ADR 24](https://github.com/kumi-blocks/architecture/blob/develop/adr/24-mado-console-web.md).
+O Mado é o console web da Kumi. É por ele que o admin de um cliente gerencia equipe, apps, login, ledger, eventos, auditoria e extensões, e que o operador da Kumi gerencia tenants, planos e licenças. O desenho está no [ADR 24](https://github.com/kumi-blocks/architecture/blob/develop/adr/24-mado-console-web.md).
 
 O Mado é só mais um cliente da `/v1` dos serviços. Ele não guarda dado de negócio, não personifica ninguém e não muda nenhum outro serviço. O que ele guarda é a sessão de quem está logado.
 
@@ -110,17 +110,18 @@ O proxy só repassa o que o OpenAPI do produto declara. Os YAML ficam em `contra
 - O corpo de ida vai até 1 MiB (`MADO-0008` acima disso). A volta é repassada em streaming. O tempo limite é de 30 s e o Mado não segue redirecionamento.
 - O destino é a origem pública de cada produto (`MADO_UPSTREAM_<SERVIÇO>_URL`), para o `htu` da prova DPoP bater com o que o produto confere. Produto sem URL é "não instalado" e some do menu.
 - O token de cada produto é pedido ao Kagi pelo refresh token da sessão com `resource=urn:kumi:<produto>` e guardado até perto de vencer.
-- Quando um produto responde `401` com `insufficient_user_authentication`, o Mado devolve `MADO-0001` (segundo fator necessário). Se o desafio traz `max_age`, isso vale também no tenant com o segundo fator desligado. A SPA trata isso entrando de novo, como descrito em [login no console](/arquitetura/mado/fluxos/login-no-console).
+- Antes de enviar, o Mado só confere dinheiro: operação com a marca `money`, numa sessão sem `mfa`, num tenant que exige o segundo fator, não sai e volta `MADO-0001`. As marcas `step_up` e `fresh_mfa` quem impõe é a API do produto.
+- Quando um produto responde `401` com `insufficient_user_authentication`, o Mado devolve `MADO-0001` (segundo fator necessário). Se o desafio traz `max_age`, isso vale também no tenant com o segundo fator desligado, e o Mado repete o `max_age` à SPA no `WWW-Authenticate`. A SPA trata isso entrando de novo, como descrito em [login no console](/arquitetura/mado/fluxos/login-no-console).
 
 O produto continua dono da autorização. O Mado só decide o que mostrar e o que repassar.
 
 ### Contratado, instalado e permitido
 
-O menu é a interseção de três fontes, calculada em `GET /bff/me`. Os detalhes estão em [áreas, escopos e profiles](/arquitetura/mado/conceitos/areas-do-console).
+O menu parte de três fontes, cruzadas em `GET /bff/me`. O contrato traz o tipo do tenant (`saas`, `byoc` ou `platform`), os produtos e, à parte, as [extensões](/arquitetura/kanri/conceitos/extensoes), ligadas ou desligadas. Os detalhes estão em [áreas, escopos e profiles](/arquitetura/mado/conceitos/areas-do-console).
 
 | Fonte | De onde vem |
 |---|---|
-| Contratado | `MADO_CONTRACT_SOURCE=kanri` (padrão, SaaS): `GET /kanri/v1/tenant` com o token da sessão, guardado 60 s por sessão. `file` (BYOC): o `tenants.json` de `TENANCY_FEED_FILE`, lido a cada chamada |
+| Contratado | `MADO_CONTRACT_SOURCE=kanri` (padrão, no console da Kumi): `GET /kanri/v1/tenant` com o token da sessão, guardado 60 s por sessão. `file` (console da instalação do cliente): o `tenants.json` de `TENANCY_FEED_FILE`, lido a cada chamada |
 | Instalado | os produtos com `MADO_UPSTREAM_<SERVIÇO>_URL` |
 | Permitido | os escopos que o Kagi pôs em cada token de produto |
 
@@ -172,8 +173,8 @@ A sessão fica no Postgres do Mado (`DATABASE_URL`). Não há RLS, porque a tabe
 | Serviço | O que o Mado precisa dele |
 |---|---|
 | [Kagi](/arquitetura/kagi/visao-geral) | API de login (`/v1/sign-in/*`), endpoint de token, revogação, discovery OIDC e a `/v1` de pessoas, profiles, apps e políticas |
-| [Kanri](/arquitetura/kanri/visao-geral) | o contrato do tenant e a operação de tenants e planos |
-| [Kura](/arquitetura/kura/visao-geral), [Nagare](/arquitetura/nagare/visao-geral), [Kiroku](/arquitetura/kiroku/visao-geral) | as operações que as telas de ledger, eventos e auditoria chamam |
+| [Kanri](/arquitetura/kanri/visao-geral) | o contrato do tenant, as extensões, as licenças e a operação de tenants e planos |
+| [Kura](/arquitetura/kura/visao-geral), [Nagare](/arquitetura/nagare/visao-geral), [Kiroku](/arquitetura/kiroku/visao-geral) | as operações que as telas de ledger, eventos e auditoria chamam. Na instalação do cliente, o Kura também responde a licença instalada |
 | `kumi-keys` | cifra das sessões e assinatura da chave do console |
 | Postgres | as sessões |
 
