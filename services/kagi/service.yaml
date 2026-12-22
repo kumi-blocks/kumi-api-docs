@@ -2,5 +2,5 @@ name: kagi
 title: Identidade
 route_prefix: /
 version: 1.0.0
-source: kumi-blocks/kagi@29f2565aed5e058152c511a726fea4d4163b9d2a
-published_at: "2026-12-19"
+source: kumi-blocks/kagi@485ab5c1b085b35f9f5334e0cada9c1c822231a0
+published_at: "2026-12-22"
