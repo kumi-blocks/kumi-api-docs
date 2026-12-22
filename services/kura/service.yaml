@@ -2,5 +2,5 @@ name: kura
 title: Ledger
 route_prefix: /kura
 version: 1.0.0
-source: kumi-blocks/kura@e8d57ba18c5916e13ce0f3124033aa39380736dd
-published_at: "2026-12-19"
+source: kumi-blocks/kura@63403fc0e63d65e0d4128eed218a7cf9f84a7cad
+published_at: "2026-12-22"
