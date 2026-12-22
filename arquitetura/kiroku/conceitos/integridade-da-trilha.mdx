@@ -143,10 +143,10 @@ A integridade só vale se o ator for confiável. O Kiroku nunca aceita um ator d
 |---|---|---|
 | Fato de domínio ou de auditoria (headers `ce_actorid` e `ce_actortype`) | o `kumi-auth` do produto classifica o token: `sub` vazio ou igual a `client_id` é `app`, senão é `user` | o tipo e o id do header |
 | Fato sem token, como um job ou o vencimento de um hold | o produto usa o nome do job | tipo `system` |
-| Registro de acesso | o Kiroku aplica a mesma regra sobre `sub` e `client_id` | `app` com o `client_id`, ou `user` com o `sub` |
+| Registro de acesso | o Kiroku lê quem chamou em `kumi.caller`, a claim `kumi_caller` do token | `user` com o `sub` para uma pessoa ou um operador, `app` com o `client_id` para um app ou um serviço |
 | Mudança de configuração do próprio Kiroku | o ator do token da chamada a `PUT /kiroku/v1/settings` | o mesmo do token, com o claim `name` como label |
 
-O defeito que o ADR 25 achou: o Kagi emitia no token de app `sub = admin/<tenant>-<app>`, então todo app aparecia como pessoa. A correção foi no emissor: o Kagi passou a escrever `sub = client_id` no token de app, como o RFC 9068 diz para um grant sem dono do recurso. Os leitores, inclusive o Kiroku, não mudaram. O `client_id` de um app tem o formato `<tenant>.<app>` e o `sub` de uma pessoa é um UUID, então os dois não se confundem.
+O defeito que o ADR 25 achou: o Kagi emitia no token de app `sub = admin/<tenant>-<app>`, então todo app aparecia como pessoa. A correção foi no emissor: o Kagi passou a escrever `sub = client_id` no token de app, como o RFC 9068 diz para um grant sem dono do recurso. O `client_id` de um app tem o formato `<tenant>.<app>` e o `sub` de uma pessoa é um UUID, então os dois não se confundem.
 
 O filtro `actor` de `GET /kiroku/v1/entries` recebe o id do ator: o `sub` de uma pessoa, o `client_id` de um app ou o nome do job do sistema.
 

@@ -91,10 +91,10 @@ O offset do Kafka só é confirmado depois do efeito. Se a gravação falha, o r
 
 O ator da entrada vem do token que o produto verificou, não de um campo da requisição:
 
-| Token | Ator gravado |
+| `kumi_caller` do token | Ator gravado |
 |---|---|
-| `sub` vazio, ou igual a `client_id` | tipo `app`, com o `client_id` como id |
-| `sub` diferente de `client_id` | tipo `user`, com o `sub` como id |
+| `person` ou `operator` | tipo `user`, com o `sub` como id |
+| `app` ou `service:<nome>` | tipo `app`, com o `client_id` como id |
 
 Desde o [ADR 25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md), o Kagi emite `sub = client_id` no token de app, então um app aparece como `app`. Antes disso, todo app aparecia como pessoa. O [ADR 27](https://github.com/kumi-blocks/architecture/blob/develop/adr/27-quem-e-a-pessoa-no-token-e-na-trilha.md) define o nome mostrado ao lado do id (o `label`): ele nunca é o e-mail, não entra no hash e pode ser apagado. A entrada de acesso não carrega nome; o `label` aparece se o mesmo ator já teve um nome gravado por um fato de auditoria.
 
