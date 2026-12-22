@@ -45,7 +45,7 @@ O `Tenant` do contexto tem o `ID`, o `Status` (`provisioning`, `active`, `suspen
 
 ### O registro de tenants
 
-O Kanri é o dono dos tenants, dos planos e dos módulos contratados. Cada produto guarda uma cópia do estado de todos os tenants em memória, o `registry.Registry`, e o consulta a cada requisição.
+O Kanri é o dono dos tenants, dos planos, dos produtos contratados e das extensões. Cada serviço que depende dele guarda uma cópia do estado de todos os tenants em memória, o `registry.Registry`, e o consulta a cada requisição.
 
 ```mermaid
 flowchart LR
@@ -63,7 +63,7 @@ flowchart LR
 | `kafka` | SaaS | Lê o tópico `kanri.tenant.v1` do offset 0, sem consumer group. Fica pronto ao chegar no fim que o tópico tinha na partida. Confere na subida que o tópico é compactado e tem uma só partição, senão o produto não sobe |
 | `file` | BYOC | Lê um arquivo JSON, por padrão `/etc/kumi/tenancy/tenants.json`, e o relê a cada `TENANCY_FEED_RELOAD_EVERY` (`60s`). Sem arquivo bom na partida, o produto não sobe. Um arquivo ruim depois mantém o último bom |
 
-Cada registro traz a versão do tenant, e uma versão menor ou igual à que o registro já tem é ignorada. Um valor nulo (tombstone) tira o tenant. Na leitura do Kafka, o Kanri publica um batimento (`_checkpoint`) com a contagem e um digest dos tenants. Se o registro em memória não bate, o produto relê o tópico, e, se ainda não bater, segue com o que leu e conta em `kumi.tenancy.digest_mismatch`. Sem um batimento que bate por `TENANCY_FEED_STALE_AFTER` (`90s`), o produto avisa em `WARN`, mas continua com o último estado.
+Cada registro traz a versão do tenant, e uma versão menor ou igual à que o registro já tem é ignorada. Um valor nulo (tombstone) tira o tenant. Na leitura do Kafka, o Kanri publica um batimento (`_checkpoint`) com a contagem e um digest dos tenants. Se o registro em memória não bate, o produto relê o tópico, e, se ainda não bater, segue com o que leu e conta em `kumi.tenancy.digest_mismatch`. A idade do registro conta do `published_at` do batimento. Sem um batimento que bate por `TENANCY_FEED_STALE_AFTER` (`90s`), o produto avisa em `WARN`, mas continua com o último estado.
 
 O `Gate` é o resolvedor da requisição para cada produto (`registry.NewGate(registry, "kura")`):
 
@@ -71,16 +71,17 @@ O `Gate` é o resolvedor da requisição para cada produto (`registry.NewGate(re
 |---|---|
 | Desconhecido, `provisioning`, `suspended` ou `closed` | 401 `KUMI-0013` |
 | Produto fora dos módulos contratados | 403 `KUMI-0003` |
+| [Extensão](/arquitetura/kanri/conceitos/extensoes) desligada (`NewExtensionGate`) | 403 `KUMI-0018` |
 | `usage_blocked` no produto | 403 `KUMI-0016` |
 | Ativo e contratado | admitido, com o `Entitlement` do produto |
 
 O Gate vale só para a requisição HTTP. Quem consome eventos usa o `tenancy.IDResolver`, porque eventos gravados antes de uma suspensão ainda precisam ser consumidos.
 
-O Kura, o Nagare e o Kiroku usam o `registry.Gate`. O Kagi e o Kanri não usam o Gate: cada um implementa o próprio resolvedor sobre o banco que tem, e o tenant da plataforma passa sempre.
+O Kura usa o `registry.Gate` do produto. O Nagare e o Kiroku usam o da extensão; no Kiroku, as leituras passam também com ela desligada. O Kagi e o Kanri não usam o Gate: cada um implementa o próprio resolvedor sobre o banco que tem, e o tenant da plataforma passa sempre.
 
 ### Eventos e workers
 
-O mesmo contexto de tenant acompanha os eventos. `InjectEventTenant` grava o tenant do contexto na extensão CloudEvents `tenantid`. No consumidor, `RestoreEventContext` devolve o contexto com o tenant do envelope, sem consulta ao registro, e só deve ser usado com eventos de produtores internos e confiáveis. Os workers que passam por todos os tenants percorrem `Registry.ListTenants()` (todos os estados) e montam o contexto de cada um com `tenancy.WithTenant`.
+O mesmo contexto de tenant acompanha os eventos. `InjectEventTenant` grava o tenant do contexto na extensão CloudEvents `tenantid`. No consumidor, `RestoreEventContext` devolve o contexto com o tenant do envelope, sem consulta ao registro, e só deve ser usado com eventos de produtores internos e confiáveis. Os workers que passam por todos os tenants percorrem `Registry.ListTenants()` (todos os estados, com o `Kind` de cada um) e montam o contexto de cada um com `tenancy.WithTenant`.
 
 ## Do tenant às linhas: `kumi-store` e RLS
 

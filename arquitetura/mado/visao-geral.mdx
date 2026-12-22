@@ -110,7 +110,7 @@ O proxy só repassa o que o OpenAPI do produto declara. Os YAML ficam em `contra
 - O corpo de ida vai até 1 MiB (`MADO-0008` acima disso). A volta é repassada em streaming. O tempo limite é de 30 s e o Mado não segue redirecionamento.
 - O destino é a origem pública de cada produto (`MADO_UPSTREAM_<SERVIÇO>_URL`), para o `htu` da prova DPoP bater com o que o produto confere. Produto sem URL é "não instalado" e some do menu.
 - O token de cada produto é pedido ao Kagi pelo refresh token da sessão com `resource=urn:kumi:<produto>` e guardado até perto de vencer.
-- Quando um produto responde `401` com `insufficient_user_authentication`, o Mado devolve `MADO-0001` (segundo fator necessário). A SPA trata isso entrando de novo, como descrito em [login no console](/arquitetura/mado/fluxos/login-no-console).
+- Quando um produto responde `401` com `insufficient_user_authentication`, o Mado devolve `MADO-0001` (segundo fator necessário). Se o desafio traz `max_age`, isso vale também no tenant com o segundo fator desligado. A SPA trata isso entrando de novo, como descrito em [login no console](/arquitetura/mado/fluxos/login-no-console).
 
 O produto continua dono da autorização. O Mado só decide o que mostrar e o que repassar.
 

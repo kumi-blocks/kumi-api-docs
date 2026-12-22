@@ -47,7 +47,7 @@ Há um só formato de token: o access token emitido pelo Kagi, assinado com `ES2
 | `tid` | obrigatório e um UUID. É o tenant da requisição |
 | Folga de relógio | `AUTH_LEEWAY`, padrão `30s`, máximo `5m` |
 
-Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app) e `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi).
+Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app), `auth_time` (quando a pessoa se autenticou) e `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi).
 
 ### O JWKS e a rotação de chave
 
@@ -64,6 +64,36 @@ A réplica só fica pronta depois de ler o tópico até o ponto em que ele estav
 ### Dinheiro: DPoP e MFA
 
 Um escopo de dinheiro (`kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write` são o piso em `auth.MoneyPermissions`; o serviço soma os marcados como `money` no próprio contrato) só aceita token vinculado a uma chave DPoP (`cnf.jkt`, RFC 9449). A requisição manda `Authorization: DPoP <token>` e uma prova válida no header `DPoP`. A prova confere método, URL, hash do token, janela de tempo e `jti`, e cada prova só vale uma vez por réplica. Para um token de pessoa, o `amr` precisa trazer `mfa`, a menos que o token venha com `kumi_mfa: optional`. Token de app não tem segundo fator, e a ausência do `amr` sozinha nunca dispensa o DPoP.
+
+## Segundo fator por escopo
+
+Além do dinheiro, um escopo pode pedir o segundo fator por uma marca no contrato. A `kumi-auth` a impõe em toda rota do escopo, então um `curl` com o token não passa por fora do console.
+
+| Marca | Pessoa | Token de app | Tenant com segundo fator desligado |
+|---|---|---|---|
+| `step_up` | `amr` com `mfa` | passa | dispensada |
+| `fresh_mfa` | `amr` com `mfa` **e** `auth_time` de até 10 minutos | 403 `KUMI-0004` | **não dispensa** |
+
+Quem falha recebe 401 `KUMI-0002` com o desafio do [RFC 9470](https://www.rfc-editor.org/rfc/rfc9470), e precisa entrar de novo:
+
+```http
+WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age=600
+```
+
+A folga de relógio (`AUTH_LEEWAY`) vale para o `auth_time`. Sem `auth_time`, o fator não é recente.
+
+| Ação | Escopo | Pede |
+|---|---|---|
+| Criar tenant, mudar contrato | `kanri:tenants:write` | `fresh_mfa` |
+| Suspender, reativar, encerrar | `kanri:tenants:lifecycle` | `fresh_mfa` |
+| Criar plano e versão | `kanri:plans:write` | `fresh_mfa` |
+| Registrar e cancelar licença | `kanri:licenses:issue` | `fresh_mfa` |
+| Ligar e desligar Nagare ou Kiroku | `kanri:extensions:write` | `fresh_mfa` |
+| Limite de cheque especial, tarifas | `kura:limits:write`, `kura:fees:write` | `step_up` |
+| Exportar a trilha, mudar a configuração dela | `kiroku:exports:write`, `kiroku:settings:write` | `step_up` |
+| Mudanças de acesso e segurança no Kagi | os escopos do Kagi marcados | `step_up`, com 403 `KAGI-0012` |
+
+Apps não criam tenant nem escrevem contrato, plano ou licença. A decisão está no [ADR 40](https://github.com/kumi-blocks/architecture/blob/develop/adr/40-mfa-recente-imposta-pela-api.md).
 
 ## Da definição da rota ao `RoutePolicy`
 
@@ -100,6 +130,7 @@ O que a política guarda de cada operação:
 | `operationId` | vai no registro de acesso como `route` ([ADR 23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md)) |
 | `x-kumi-audit: sensitive` | marca a leitura como sensível para a trilha de auditoria |
 | `x-kumi-surface` | não é lido pelo `kumi-auth`. É a superfície CQRS da operação, `query` ou `write` |
+| `x-kumi-scopes`, na raiz do documento | as marcas `step_up` e `fresh_mfa` do escopo. Uma marca desconhecida faz a partida falhar |
 
 ### Um escopo por operação
 
@@ -116,12 +147,12 @@ O único valor aceito é `sensitive`. Outro valor reprova o contrato. Ele marca 
 Cada operação declara `query` ou `write`, a divisão CQRS da API. No Kura e no Kiroku, todo `GET` é `query` e o resto é `write` (o Kiroku tem um teste de contrato que confere isso). A superfície permite expor só parte da API em um processo: o Kura escolhe o que servir por `KURA_API_SURFACES` (`write`, `query` ou os dois). O `kumi-auth` ignora a extensão, porque ela serve ao roteamento e à implantação, não à autorização.
 
 <Note>
-O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, rótulos e marcas como `money`) é do catálogo de escopos do [ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). O `NewRoutePolicyFromOpenAPI` de hoje ainda não o lê: ele lê só `security`, `operationId` e `x-kumi-audit`. As rotas de dinheiro vêm da lista `MoneyPermissions` mais os escopos que o serviço marca com `WithMoneyPermissions`.
+O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, rótulos e marcas como `money`) é também o catálogo de escopos do [ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). Dele, o `NewRoutePolicyFromOpenAPI` impõe `step_up` e `fresh_mfa`. As rotas de dinheiro vêm da lista `MoneyPermissions` mais os escopos que o serviço marca com `WithMoneyPermissions`.
 </Note>
 
 ### Quando o serviço não usa o OpenAPI
 
-O Kura, o Nagare, o Kiroku e o Kanri montam a política do OpenAPI. O Kagi monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para permissão, e passa os `operationId` com `policy.WithOperations`.
+O Kura, o Nagare, o Kiroku e o Kanri montam a política do OpenAPI. O Kagi monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para permissão, e passa os `operationId` com `policy.WithOperations`. Sem contrato, a política dele não tem marcas: o `step_up` é conferido em cada comando.
 
 ## Respostas de erro
 
@@ -133,6 +164,8 @@ Toda recusa é `application/problem+json` com o código do [catálogo de erros](
 | Token vinculado sem prova, prova inválida, repetida ou de outra URL | 401 `KUMI-0002`, `WWW-Authenticate: DPoP error="invalid_dpop_proof", algs="ES256"` |
 | Rota de dinheiro com token portador | 401 `KUMI-0002`, `WWW-Authenticate: DPoP error="invalid_token", algs="ES256"` |
 | Rota de dinheiro com token de pessoa sem MFA | 401 `KUMI-0002`, `WWW-Authenticate: DPoP error="insufficient_user_authentication", algs="ES256"` |
+| Escopo marcado e pessoa sem o segundo fator que a marca pede | 401 `KUMI-0002`, `WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age=600` |
+| Escopo `fresh_mfa` com token de app | 403 `KUMI-0004` |
 | Falta o escopo, ou a rota não tem política | 403 `KUMI-0004`, `WWW-Authenticate: Bearer error="insufficient_scope"` |
 | Tenant do `tid` não admitido | 401 `KUMI-0013` (do `kumi-tenancy`) |
 | JWKS indisponível | 503 `KUMI-0015` |

@@ -62,6 +62,7 @@ Os códigos `KUMI-*` valem para todos os serviços. A fonte é o arquivo `errors
 | `KUMI-0015` | `unavailable` | 503 | serviço ou dependência indisponível, como o JWKS |
 | `KUMI-0016` | `usage_limit_reached` | 403 | o uso do tenant no produto está bloqueado |
 | `KUMI-0017` | `license_expired` | 403 | licença vencida, em operação administrativa |
+| `KUMI-0018` | `extension_disabled` | 403 | a [extensão](/arquitetura/kanri/conceitos/extensoes) está desligada para o tenant |
 
 Cada definição também carrega o código gRPC correspondente. Os interceptors gRPC do `kumi-auth` respondem com o código gRPC da definição e com o `KUMI-*` em `ErrorInfo.reason`.
 

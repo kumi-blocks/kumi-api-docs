@@ -43,6 +43,7 @@ As recusas das regras da Kumi acontecem antes de o token ser gravado e, no refre
 | `client_id` | O app que pediu o token |
 | `exp`, `nbf`, `iat`, `jti` | `exp` no máximo 300 s depois de `iat` |
 | `amr` | Só em token de pessoa: como ela se autenticou |
+| `auth_time` | Só em token de pessoa: quando ela se autenticou. O refresh copia o original e nunca o renova |
 | `kumi_mfa` | Só em token de pessoa: `required` ou `optional`, a política de segundo fator do tenant |
 | `cnf` | `jkt` da chave DPoP, quando o token é ligado a uma chave |
 | `name` | O nome de exibição, nos tokens do console e nos apps M2M |
@@ -175,7 +176,7 @@ O Kagi grava `amr` (RFC 8176) em todo token de pessoa. Token de app não tem `am
 | `["pwd", "otp", "mfa"]` | Senha e TOTP ou código de recuperação verificados neste login |
 | `["fed"]` e `["fed", "otp", "mfa"]` | O mesmo, com o primeiro fator pelo SSO do tenant |
 
-O segundo fator do console é o TOTP do Kagi (método `app`), mesmo para quem entra pelo SSO: o `amr` do provedor do cliente não conta. O `amr` é gravado na emissão e sobrevive ao refresh. Não existe "lembrar MFA": todo login do console pede o fator, quando o tenant o exige.
+O segundo fator do console é o TOTP do Kagi (método `app`), mesmo para quem entra pelo SSO: o `amr` do provedor do cliente não conta. O `amr` e o `auth_time` são gravados no login e sobrevivem ao refresh, sem renovar. Não existe "lembrar MFA": todo login do console pede o fator, quando o tenant o exige.
 
 ### Política do tenant
 
@@ -185,7 +186,8 @@ A política do tenant (`GET` e `PUT /v1/mfa-policy`, escopo `kagi:policies:read`
 
 - **Escopo de dinheiro.** Um token de pessoa sem `mfa` no `amr` sai sem os escopos de dinheiro, e o `scope` da resposta mostra o que foi concedido. A pessoa ainda entra e lê. Com `kumi_mfa` igual a `optional`, a emissão não corta.
 - **Produto.** Rota de dinheiro com token que tem `amr` sem `mfa` responde 401 com `WWW-Authenticate: DPoP error="insufficient_user_authentication"` (RFC 9470). Só a claim `kumi_mfa` igual a `optional` dispensa o `mfa`, nunca a ausência do `amr`.
-- **A própria `/v1` do Kagi.** Operações que mudam segurança e acesso em massa exigem de uma pessoa um token com `mfa` e respondem `mfa_required` (`KAGI-0012`, 403) sem ele: criar, mudar e apagar profile, a lista de IPs, a marca e o logo do tenant, os domínios do SSO, a política de SSO, a marca de emergência e a desvinculação de contas federadas. Não vale para app nem para tenant com a política `optional`. Desligar o próprio segundo fator do tenant (`PUT /v1/mfa-policy` com `optional`) exige um token de pessoa com `mfa` enquanto a política é `required`, e um app não consegue. Os escopos marcados `step_up` no catálogo também fazem o console pedir o fator antes de enviar a chamada.
+- **A própria `/v1` do Kagi.** Operações que mudam segurança e acesso em massa exigem de uma pessoa um token com `mfa` e respondem `mfa_required` (`KAGI-0012`, 403) sem ele: criar, mudar e apagar profile, a lista de IPs, a marca e o logo do tenant, os domínios do SSO, a política de SSO, a marca de emergência e a desvinculação de contas federadas. Não vale para app nem para tenant com a política `optional`. Desligar o próprio segundo fator do tenant (`PUT /v1/mfa-policy` com `optional`) exige um token de pessoa com `mfa` enquanto a política é `required`, e um app não consegue. Os escopos do Kagi marcados `step_up` são conferidos em cada comando, inclusive os de pessoas, apps e chaves.
+- **Marcas nos outros serviços.** `step_up` e `fresh_mfa` são impostas pela API de cada serviço, não só pelo console. A tabela está em [autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo).
 
 ## Quem é a pessoa no token
 

@@ -64,7 +64,7 @@ O menu fica em `web/src/lib/nav.ts`. Cada item aponta para uma operação e só 
 | Eventos | assinaturas e stream (`nagare.listSubscriptions`, `nagare.listEvents`) |
 | Auditoria | trilha (`kiroku.listEntries`); trilha da plataforma (`kagi.listAudit`, só na área `platform`) |
 | Acesso | equipe, profiles, apps (`kagi.listUsers`, `kagi.listProfiles`, `kagi.listApps`) |
-| Operação | tenants, planos, pessoas de clientes, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listOnboardings`, `kanri.getRegistryFile` ou `kanri.republishRegistry`, `kagi.listSigningKeys`) |
+| Operação | tenants, planos, pessoas de clientes, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listOnboardings`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
 
 O que se configura uma vez e muda pouco fica no diálogo de Configurações (`?settings=<seção>` abre em qualquer página):
 
@@ -83,7 +83,7 @@ O escopo é a permissão de uma operação, no formato `<módulo>:<recurso>:<aç
 
 **O catálogo de operações.** Na subida, o Mado lê cada contrato em `contracts/` e liga cada operação ao escopo que ela exige. Fica de fora a operação pública, a que aceita mais de um escopo e a que pede outro tipo de credencial que não o token da pessoa. `GET /bff/catalog` devolve, para a área da sessão, cada operação com o escopo e se ela pede segundo fator. A SPA usa isso para a prévia do editor de profiles.
 
-**O segundo fator antes de enviar.** Uma operação pede o segundo fator quando o escopo dela tem a marca `money` ou `step_up`. O Mado confere duas listas: as marcas dos contratos copiados e as marcas do `GET /v1/scopes` do Kagi, relidas a cada 10 min. Para um contrato sem o bloco `x-kumi-scopes` (hoje, o do Kagi), o Mado usa uma lista fixa: `kanri:tenants:lifecycle` e `kagi:tenants:onboard`. Os escopos de dinheiro da `kumi-auth` valem sempre. Sem `mfa` no `amr` e com o segundo fator exigido pelo tenant, a chamada nem sai: `MADO-0001`. O fluxo está em [login no console](/arquitetura/mado/fluxos/login-no-console).
+**O segundo fator antes de enviar.** O Mado confere a marca `money` ou `step_up` do escopo nas cópias dos contratos e no `GET /v1/scopes` do Kagi, relido a cada 10 min. Sem `mfa` no `amr` e com o segundo fator exigido pelo tenant, a chamada nem sai: `MADO-0001`. Há duas exceções, em que quem decide é o serviço: as marcas do Kagi, que ele confere em cada comando, e `fresh_mfa`, porque só o serviço sabe a idade do último fator. Nesse caso a tela avisa antes de enviar. O fluxo está em [login no console](/arquitetura/mado/fluxos/login-no-console).
 
 **O escopo de base.** O Kagi marca alguns escopos com `baseline`, que toda pessoa tem (pelo ADR 32, hoje só `kanri:tenant:read`, o que o console usa para ler o contrato). O editor de profiles mostra o escopo de base marcado e travado e nunca o manda no corpo do profile.
 

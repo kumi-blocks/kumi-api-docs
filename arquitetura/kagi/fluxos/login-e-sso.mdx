@@ -110,6 +110,10 @@ stateDiagram-v2
 
 `done` não é uma etapa que o BFF chama: é o `next` da resposta que já traz o código. Isso acontece quando o tenant desligou o segundo fator (`PUT /v1/mfa-policy` com `mfa` igual a `optional`). Nesse caso o `amr` do token tem só o primeiro fator. O acesso de emergência de um tenant que exige SSO sempre prova o segundo fator.
 
+### Login para confirmar o segundo fator
+
+Quando um serviço pede um [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo) (`max_age`), o console abre um login novo com `"step_up": true` em `POST /v1/sign-in/password` ou `POST /v1/sign-in/sso/start`. Esse login sempre pede o TOTP do Kagi, ou o cadastra, também no tenant com o segundo fator desligado e pelo SSO. Sem isso, o provedor poderia responder sozinho com a sessão que já tem, e o login "recente" não provaria nada.
+
 ## SSO do tenant
 
 O SSO é o login pelo provedor de identidade do próprio tenant. O Kagi suporta três tipos de provedor (`GET /v1/identity-provider-types`): `oidc`, `google` e `microsoft` (Entra ID).

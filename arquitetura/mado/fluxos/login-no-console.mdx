@@ -193,9 +193,12 @@ A SPA lê `GET /bff/me` antes de abrir qualquer tela do console. Sem sessão (`M
 
 ### Segundo fator pedido depois (`MADO-0001`)
 
-O Kagi põe `mfa` no `amr` do token quando o login passou pelo segundo fator, e o Mado só pede a confirmação a quem não o tem. Se uma operação de dinheiro (permissão marcada como dinheiro ou `step_up`) chega com uma sessão sem `mfa`, o BFF não envia a chamada ao produto e responde `401` com `MADO-0001`. Um `401` do produto com `insufficient_user_authentication` vira o mesmo erro.
+O Kagi põe `mfa` no `amr` do token quando o login passou pelo segundo fator. O `401` com `MADO-0001` sai em dois casos:
 
-A SPA então guarda os rascunhos dos formulários abertos, chama `POST /bff/logout` e abre o login com o email já preenchido, no mesmo `return_to`. Com o segundo fator desligado pelo tenant, o Mado não pede essa confirmação.
+- **Antes de enviar.** Uma operação de dinheiro (ou com a marca `step_up`, fora do Kagi) chega com uma sessão sem `mfa`, e o tenant exige o segundo fator. O BFF não envia a chamada.
+- **Na resposta.** O serviço responde `401` com `insufficient_user_authentication`. Se o desafio traz `max_age` (o [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo)), vale em todo tenant. Sem `max_age`, e com o segundo fator desligado pelo tenant, a resposta do serviço volta como está.
+
+A SPA então guarda os formulários abertos, chama `POST /bff/logout` e abre o login com o email já preenchido, no mesmo `return_to`. Quando o desafio tem `max_age`, o login pede ao Kagi o segundo fator mesmo no tenant que o desligou. Na volta, o formulário reaparece para a mesma pessoa conferir e confirmar: nada é enviado sozinho.
 
 ### Sair
 

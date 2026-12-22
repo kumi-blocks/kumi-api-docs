@@ -20,7 +20,7 @@ O Kagi não tem frontend nem página de login. Quem apresenta a tela de login é
 | Guarda pessoas, apps, profiles e escopos de cada tenant | Guardar a trilha de auditoria: ele publica os fatos e o Kiroku guarda |
 | Publica revogações de acesso e rotação de chaves | Verificar token de produto: cada produto verifica sozinho com a `kumi-auth` |
 
-O Kagi, o Kanri e o Mado são serviços de plataforma. Só os produtos financeiros são vendidos separadamente (ADR 30).
+O Kagi, o Kanri e o Mado são serviços de plataforma. Só os produtos financeiros são vendidos separadamente (ADR 30). Nagare e Kiroku são [extensões](/arquitetura/kanri/conceitos/extensoes).
 
 ## Arquitetura
 
@@ -164,7 +164,7 @@ Independentes dessa lista, os workers de partida e periódicos rodam sempre que 
 ## Quem cuida de quê
 
 - **Dentro do Kagi:** tenant da plataforma e dos clientes como organizações do motor, apps `console` e M2M, pessoas, profiles, políticas de login, domínios, provedores, chaves.
-- **No Kanri:** nome comercial, plano e produtos contratados. O Kagi só guarda o status e a lista de produtos que recebe.
+- **No Kanri:** nome comercial, plano, produtos contratados e a chave das extensões. O Kagi só guarda o status e a lista `products` que recebe: os produtos e as extensões disponíveis, ligadas ou não (só `kiroku` na conta de um cliente BYOC). Ligar ou desligar uma extensão não muda profiles nem escopos.
 - **Nos produtos:** a decisão de acesso a cada rota, com o `scope`, o `aud` e o `amr` do token.
 
 ## Para continuar
