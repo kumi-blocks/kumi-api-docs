@@ -68,7 +68,7 @@ O menu fica em `web/src/lib/nav.ts`. Um item aparece quando a sessão pode chama
 | Auditoria | trilha (`kiroku.listEntries`), que continua com a marca **Off** quando o Kiroku está desligado; mudanças de acesso, a trilha do Kagi (`kagi.listAudit`, só na área `platform`) |
 | Acesso | equipe, profiles, apps (`kagi.listUsers`, `kagi.listProfiles`, `kagi.listApps`) |
 | Organização | extensões (`kanri.getOwnTenant`, ou a instalação do cliente), só na área `tenant`; licenças (`kanri.listOwnLicenses`, conta `byoc` no console da Kumi); licença (`kura.getLicense`, console da instalação) |
-| Operação | tenants, planos, pessoas de clientes, licenças, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listOnboardings`, `kanri.listLicenses`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
+| Operação | tenants, planos, pessoas de clientes, licenças, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listInvitations`, `kanri.listLicenses`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
 
 O que se configura uma vez e muda pouco fica no diálogo de Configurações (`?settings=<seção>` abre em qualquer página):
 
@@ -152,38 +152,35 @@ O editor de profiles (`web/src/routes/org`) tem:
 O Mado não decide quem edita profiles. A tela aparece se `kagi.listProfiles` estiver em `operations`, e o botão de escrita fica habilitado se a operação de escrita também estiver.
 </Note>
 
-## Onboarding das pessoas de um cliente
+## Convite do primeiro admin de um cliente
 
-Um tenant novo não tem ninguém que consiga entrar. A primeira pessoa de um cliente é criada por um operador da Kumi, pela página **Pessoas de clientes** (`/ops/people`) da área `platform` (ADR 29).
+Um tenant novo não tem ninguém que consiga entrar. O primeiro admin de um cliente é convidado por um operador da Kumi, pela página **Pessoas de clientes** (`/ops/people`) da área `platform` (ADR 42).
 
-Não há código específico do Mado nisso. A tela chama a API do Kagi pelo proxy, nas operações `kagi.listOnboardings`, `kagi.createOnboardingPerson`, `kagi.reissueTemporaryPassword` e `kagi.cancelOnboarding`, sobre `/v1/tenants/<tenant_id>/onboarding/people`. Todas pedem o escopo `kagi:tenants:onboard`, um escopo da plataforma (ADR 32). O operador escolhe o tenant na lista de tenants que não estão encerrados.
+A tela chama a API do Kagi pelo proxy, nas operações `kagi.listInvitations`, `kagi.inviteFirstAdmin`, `kagi.resendInvitation` e `kagi.cancelInvitation`, sobre `/v1/tenants/<tenant_id>/invitations`. Todas pedem o escopo `kagi:tenants:invite`, que só um operador usa. O operador escolhe o tenant na lista de tenants que não estão encerrados.
 
 ```mermaid
 sequenceDiagram
   participant O as Operador da Kumi
   participant S as SPA em /ops/people
-  participant M as Mado proxy
+  participant M as Mado
   participant K as Kagi
   participant P as Pessoa do cliente
-  O->>S: escolhe o tenant e preenche email, nome, usuário e profile
-  S->>M: POST /api/kagi/v1/tenants/ID/onboarding/people
+  O->>S: escolhe o tenant e preenche email, nome e usuário
+  S->>M: POST /api/kagi/v1/tenants/ID/invitations
   M->>K: repassa com o token do operador
-  K-->>M: pessoa e senha temporária, uma vez
-  M-->>S: resposta
-  S-->>O: mostra a senha e o link do console
-  O->>P: entrega a senha e o endereço do console
-  P->>M: login com email e senha temporária
-  M->>K: /v1/sign-in/password
-  K-->>P: troca de senha e cadastro do segundo fator
+  K-->>P: email com o link de uso único
+  K-->>S: convite enviado, sem link e sem senha
+  P->>M: abre /accept-invitation e escolhe a senha
+  M->>K: /v1/sign-in/invitation/accept
+  K-->>P: conta criada como tenant-admin
+  P->>M: login normal, com cadastro do segundo fator
 ```
 
-- **Quem se cria.** O formulário aceita os profiles `tenant-admin` e `auditor`. O email é obrigatório e é com ele que a pessoa entra. O usuário é o identificador na API.
-- **Senha temporária.** A resposta traz a senha uma vez. A tela a mostra com o endereço do console (a origem em que ela está aberta) para o operador entregar. O Kagi não a devolve de novo, e `reissueTemporaryPassword` emite outra.
-- **Estados.** Cada pessoa aparece como `pending`, `expired`, `activated` ou `cancelled`. Reemitir e cancelar só valem para quem ainda não entrou (`pending` ou `expired`). Criar, reemitir e cancelar valem só até alguém entrar no tenant; depois disso o Kagi responde 409 (`KAGI-0047`).
-- **Primeiro login.** É o login normal. O Kagi manda trocar a senha temporária antes de cadastrar o segundo fator, e a pessoa entra na área `tenant` do cliente. Senha temporária vencida é `MADO-0012`.
-- **Segundo fator do operador.** O escopo `kagi:tenants:onboard` pede o segundo fator. A tela avisa antes, e quem recusa é o Kagi. A recusa vira `MADO-0001` e o operador entra de novo.
-
-A senha temporária deixa de valer no primeiro login, que a troca. O [ADR 29](https://github.com/kumi-blocks/architecture/blob/develop/adr/29-onboarding-das-pessoas-de-um-cliente.md) explica por que o operador não usa uma credencial de plataforma dentro do tenant do cliente.
+- **Quem se convida.** Sempre um `tenant-admin`, que depois cria as outras pessoas. O email é obrigatório e é com ele que a pessoa entra. O usuário é o identificador na API.
+- **O link.** Vai só no email. O operador não vê o link nem senha nenhuma.
+- **Estados.** O convite aparece como `pending`, `expired`, `accepted`, `cancelled` ou `closed` (alguém entrou no tenant antes de o link ser usado). Reenviar vale enquanto ninguém o aceitou, e o link anterior deixa de valer. Convidar, reenviar e cancelar valem só até alguém entrar no tenant; depois disso o Kagi responde 409 (`KAGI-0047`).
+- **Primeiro login.** É o login normal. A pessoa entra com a senha que escolheu, cadastra o segundo fator e chega à área `tenant` do cliente.
+- **Segundo fator do operador.** O escopo pede o segundo fator de no máximo 10 minutos. A tela avisa antes, e quem recusa é o Kagi. A recusa vira `MADO-0001` e o operador entra de novo.
 
 ## No código
 

@@ -1,6 +1,6 @@
 ---
 title: "Onboarding de tenant"
-description: "Como um cliente entra na Kumi: o Kanri cria o tenant, o Kagi cria a organização, os produtos passam a atender e as primeiras pessoas recebem acesso."
+description: "Como um cliente entra na Kumi: o Kanri cria o tenant, o Kagi cria a organização, os produtos passam a atender e o primeiro admin recebe o convite."
 ---
 
 Este fluxo vai da criação do tenant até o primeiro login de quem administra o cliente. Quatro serviços participam, cada um com um papel que não se mistura:
@@ -8,7 +8,7 @@ Este fluxo vai da criação do tenant até o primeiro login de quem administra o
 | Serviço | Papel no onboarding |
 |---|---|
 | Kanri | cria o tenant, guarda o contrato e publica o estado |
-| Kagi | cria a organização, o app do console e o app admin do tenant, e depois cria as primeiras pessoas |
+| Kagi | cria a organização, o app do console e o app admin do tenant, e depois manda o convite do primeiro admin |
 | Kura, Nagare, Kiroku | passam a atender o tenant quando o registro diz `active`; o Kura com o produto contratado, o Nagare e o Kiroku com a extensão ligada |
 | Mado | é a tela que o operador usa para chamar o Kanri e o Kagi |
 
@@ -39,8 +39,8 @@ sequenceDiagram
     T-->>P: status active, atendem o contratado e o que está ligado
     W->>G: PUT /v1/tenants/id, versão 2, status active
     G-->>W: 2xx, organização e apps ligados
-    Op->>G: POST /v1/tenants/id/onboarding/people
-    G-->>Op: senha temporária, mostrada uma vez
+    Op->>G: POST /v1/tenants/id/invitations
+    G-->>Op: 201, convite enviado por email
 ```
 
 ## Passo a passo
@@ -66,11 +66,11 @@ sequenceDiagram
     O `worker` publica `created` em `kanri.tenant.v1`. Os produtos carregam o registro e aplicam o `Gate` da `kumi-tenancy`: tenant em `provisioning` recebe 401 `KUMI-0013`. Um tenant só é atendido quando está `active` **e** o produto está no mapa `products` (senão, 403 `KUMI-0003`) ou a extensão está ligada (senão, 403 `KUMI-0018`).
   </Step>
   <Step title="O Kagi cria a organização">
-    O laço `identity-reconcile` pega o tenant e chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (os produtos e as extensões disponíveis, ligadas ou não), usando client credentials e o escopo `kagi:tenants:write`. Com `status = provisioning`, o Kagi cria a organização do tenant no provedor de identidade (com MFA obrigatório), o app do console e o app admin, **todos desligados**.
+    O laço `identity-reconcile` pega o tenant e chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (os produtos e as extensões disponíveis, ligadas ou não), usando client credentials. O pedido de token não nomeia escopo: o Kagi põe no token o que o app do Kanri tem, `kagi:tenants:apply`. Com `status = provisioning`, o Kagi cria a organização do tenant no provedor de identidade (com MFA obrigatório), o app do console e o app admin, **todos desligados**.
 
     A chamada é idempotente por versão. O Kagi responde 2xx quando aplica, ou 409 com `applied_version` quando já tem essa versão ou uma maior; o Kanri trata os dois como aplicado. Se o Kagi estiver fora ou recusar, o tenant fica em `provisioning`, o erro vai para `identity.last_error` em `GET /kanri/v1/tenants/{tenant_id}` e a nova tentativa vem com recuo de 1 s até 5 min.
 
-    O Kagi só aceita esta chamada do app do Kanri (`<tenant da plataforma>.kanri`): uma pessoa ou outro app recebe 403, mesmo com o escopo. Ele também recusa o próprio tenant de plataforma como alvo.
+    O Kagi só aceita esta chamada do app do Kanri (`<tenant da plataforma>.kanri`): o escopo só aceita `service:kanri`, e uma pessoa ou outro app recebe 403. Ele também recusa o próprio tenant de plataforma como alvo.
   </Step>
   <Step title="O tenant vira active">
     Quando o Kagi confirma a primeira versão, o Kanri passa o tenant para `active` **na mesma transação** que grava a versão aplicada: sobe `version` para 2, grava `tenant.activated` e o evento `kanri.tenant.activated.v1`, e pede ao Kagi a organização ligada (`identity_desired_version = 2`). O ator desse passo é o `system` `kanri`, não uma pessoa.
@@ -82,17 +82,17 @@ sequenceDiagram
 
     O Kagi também usa a lista `products`: ele recusa dar a uma pessoa um escopo do que o tenant não tem (`KUMI-0003`).
   </Step>
-  <Step title="O operador cria as primeiras pessoas">
-    O tenant está ativo, mas ninguém do cliente tem acesso ainda. O operador usa a tela de pessoas de clientes do console (área da plataforma), que chama o Kagi: `POST /v1/tenants/{tenant_id}/onboarding/people`, escopo `kagi:tenants:onboard`. O token precisa provar MFA e ser do tenant de plataforma.
+  <Step title="O operador convida o primeiro admin">
+    O tenant está ativo, mas ninguém do cliente tem acesso ainda. O operador usa a tela de pessoas de clientes do console (área da plataforma), que chama o Kagi: `POST /v1/tenants/{tenant_id}/invitations`, escopo `kagi:tenants:invite`. Só uma pessoa do tenant de plataforma, com o [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo).
 
-    O corpo traz `username`, `email`, `display_name` e `profile`, que só pode ser `tenant-admin` ou `auditor`. O Kagi cria a pessoa com uma **senha temporária**, devolvida uma única vez na resposta, e guarda quem a emitiu. O prazo padrão é de 72 horas (`KAGI_TEMPORARY_PASSWORD_TTL`, entre 1 hora e 720 horas).
+    O corpo traz `username`, `email` e `display_name`. O Kagi manda para o email um **link de uso único**, que vale 72 horas por padrão (`KAGI_INVITATION_TTL`, entre 1 hora e 168 horas). O operador não vê o link nem senha nenhuma: nem a resposta, nem a trilha, nem o log os têm. Sem email configurado na instalação, a rota responde 409 (`KAGI-0048`).
 
-    O operador pode listar os onboardings que a plataforma emitiu. Criar, reemitir a senha e cancelar valem só até alguém concluir um login no tenant, por senha ou por SSO; até lá o operador ainda vê a senha temporária. Depois disso o Kagi responde 409 (`KAGI-0047`, `tenant_entered`), e a primeira entrada fica gravada de vez em `tenants.entered_at`. Na lista, quem já entrou aparece só com o usuário e a data do primeiro login.
+    Um tenant tem um convite por vez, e um novo cancela o anterior. O operador acompanha o convite na lista, reenvia ou cancela. Tudo isso vale só até alguém entrar no tenant, por senha ou por SSO: depois o Kagi responde 409 (`KAGI-0047`, `tenant_entered`), e a primeira entrada fica gravada de vez em `tenants.entered_at`.
 
     Por ora, a Kumi não recupera o cliente cujo único admin perdeu o acesso. Está planejado um contato de recuperação, que o próprio cliente cadastra antes.
   </Step>
   <Step title="Primeiro login">
-    A pessoa entra com a senha temporária, é obrigada a trocá-la e cadastra o segundo fator, que é obrigatório na organização. A partir daí, o `tenant-admin` do cliente cria os colegas, profiles, apps e provedores de SSO pelo próprio console, sem a Kumi. As [extensões](/arquitetura/kanri/conceitos/extensoes) estão desligadas: ele liga o Kiroku e o Nagare na página **Extensões**, se for usar.
+    A pessoa abre o link do email, escolhe a senha na página do console e passa a existir no tenant como `tenant-admin`. Depois entra pelo login normal e cadastra o segundo fator, que é obrigatório na organização. A partir daí, o `tenant-admin` do cliente cria os colegas, profiles, apps e provedores de SSO pelo próprio console, sem a Kumi. As [extensões](/arquitetura/kanri/conceitos/extensoes) estão desligadas: ele liga o Kiroku e o Nagare na página **Extensões**, se for usar.
   </Step>
 </Steps>
 
@@ -106,7 +106,7 @@ Sem `KAGI_URL` configurado no `worker`, o Kanri só avisa, e todo tenant novo fi
 |---|---|---|
 | Criar plano e versão | `kanri:plans:write` | sim, recente (10 min) |
 | Criar tenant | `kanri:tenants:write` | sim, recente (10 min) |
-| Onboarding das pessoas | `kagi:tenants:onboard` | sim, conferido no Kagi |
+| Convite do primeiro admin | `kagi:tenants:invite` | sim, recente (10 min) |
 
 Os escopos de operador são `platform_only`: só o tenant de plataforma os recebe. O profile `platform-operator` os reúne, e o `platform-viewer` fica só com os de leitura.
 

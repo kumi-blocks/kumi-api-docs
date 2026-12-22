@@ -174,7 +174,7 @@ O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo
 
 | Serviço | Direção | Para quê |
 |---|---|---|
-| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com o app do Kanri (`<tenant da plataforma>.kanri`, o único que o Kagi aceita nessa rota) e escopo `kagi:tenants:write`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
+| [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com o app do Kanri (`<tenant da plataforma>.kanri`, o único que o Kagi aceita nessa rota) e escopo `kagi:tenants:apply`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
 | Postgres | Kanri usa | estado do Kanri; `DATABASE_MIGRATION_URL` opcional para as migrações |
 | Kafka | Kanri publica | `kanri.tenant.v1` e `kanri.audit.v1` |
 | Kura, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |

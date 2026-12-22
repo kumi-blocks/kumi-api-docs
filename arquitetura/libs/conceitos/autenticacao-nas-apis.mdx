@@ -47,7 +47,7 @@ Há um só formato de token: o access token emitido pelo Kagi, assinado com `ES2
 | `tid` | obrigatório e um UUID. É o tenant da requisição |
 | Folga de relógio | `AUTH_LEEWAY`, padrão `30s`, máximo `5m` |
 
-Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app), `auth_time` (quando a pessoa se autenticou) e `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi).
+Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app), `auth_time` (quando a pessoa se autenticou), `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi) e `kumi_caller` (`person`, `operator`, `app` ou `service:<nome>`). Quando o contrato declara `callers` num escopo, a política recusa os outros chamadores com `403 KUMI-0004`, e um token sem `kumi_caller` com `401 KUMI-0002`.
 
 ### O JWKS e a rotação de chave
 
@@ -152,7 +152,7 @@ O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, rótulos e marcas
 
 ### Quando o serviço não usa o OpenAPI
 
-O Kura, o Nagare, o Kiroku e o Kanri montam a política do OpenAPI. O Kagi monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para permissão, e passa os `operationId` com `policy.WithOperations`. Sem contrato, a política dele não tem marcas: o `step_up` é conferido em cada comando.
+Os cinco serviços com API, o Kagi inclusive, montam a política do OpenAPI. Um serviço sem contrato pode montar a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para permissão, e passar os `operationId` com `policy.WithOperations`. Essa política não tem marcas nem `callers`.
 
 ## Respostas de erro
 

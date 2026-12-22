@@ -44,6 +44,7 @@ As recusas das regras da Kumi acontecem antes de o token ser gravado e, no refre
 | `exp`, `nbf`, `iat`, `jti` | `exp` no máximo 300 s depois de `iat` |
 | `amr` | Só em token de pessoa: como ela se autenticou |
 | `auth_time` | Só em token de pessoa: quando ela se autenticou. O refresh copia o original e nunca o renova |
+| `kumi_caller` | Quem é o chamador: `person`, `operator` (uma pessoa do tenant da plataforma), `app` ou `service:<nome>` (um serviço da Kumi). Todo access token tem |
 | `kumi_mfa` | Só em token de pessoa: `required` ou `optional`, a política de segundo fator do tenant |
 | `cnf` | `jkt` da chave DPoP, quando o token é ligado a uma chave |
 | `name` | O nome de exibição, nos tokens do console e nos apps M2M |
@@ -51,7 +52,7 @@ As recusas das regras da Kumi acontecem antes de o token ser gravado e, no refre
 Pontos que valem em qualquer token:
 
 - **TTL máximo de 5 minutos.** `kumi.CapAccessTokenHours` limita o tempo de vida configurado no app, e `ApplyTokenRule` corta o `exp` mesmo assim. Um acesso revogado ou uma decisão antiga vive no máximo isso sem o evento de revogação.
-- **O que a pessoa recebe vem do banco, não do pedido.** O `scope` é a interseção entre os escopos pedidos e os escopos concedidos. Para uma pessoa, são os escopos efetivos calculados dos profiles e dos escopos soltos (veja [escopos e perfis](/arquitetura/kagi/conceitos/escopos-e-perfis)). Para um app, são os escopos do app. Escopo pedido que a pessoa não tem não entra. Se o pedido não nomeia escopo de produto (um escopo com `:`), valem todos os concedidos.
+- **O que a pessoa recebe vem do banco, não do pedido.** O `scope` é a interseção entre os escopos pedidos e os escopos concedidos. Para uma pessoa, são os escopos efetivos calculados dos profiles e dos escopos soltos (veja [escopos e perfis](/arquitetura/kagi/conceitos/escopos-e-perfis)). Para um app, são os escopos do app. Escopo pedido que a pessoa não tem não entra. Um app que pede um escopo que não tem recebe `invalid_scope`. Se o pedido não nomeia escopo de produto (um escopo com `:`), valem todos os concedidos. Um escopo que o tipo do chamador não pode usar, ou que não está no catálogo, não entra no token mesmo que ainda esteja gravado.
 - **A claim interna `kumi_scopes` é removida antes de assinar.** O produto lê só `scope`.
 - **Pedido para tenant desativado é recusado.** App ou organização com login desativado responde `invalid_client` em todo grant. É assim que suspender um tenant corta a emissão.
 
@@ -208,7 +209,7 @@ O `name` existe para a trilha. A `kumi-auth` o expõe por `auth.ReadActorLabel`,
 | `/.well-known/openid-configuration` e `/.well-known/oauth-authorization-server` | Descoberta |
 | `/.well-known/access-token-jwks` | Chaves do access token, as que os produtos usam |
 | `/.well-known/jwks` | O `jwks_uri` da descoberta: as chaves do access token e as do id token |
-| `/api/login/oauth/introspect` e `/api/login/oauth/revoke` | Introspecção e revogação |
+| `/api/login/oauth/introspect` e `/api/login/oauth/revoke` | Introspecção e revogação. Um cliente só lê os tokens do próprio tenant: para os outros a introspecção responde `active: false` |
 | `/api/userinfo` | Dados do usuário do token |
 
 ## Onde está no código
