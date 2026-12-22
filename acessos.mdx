@@ -35,9 +35,14 @@ Em **segundo fator**, `Sim` pede a uma pessoa o segundo fator no login, a menos 
 | `kagi:messaging:read` | E-mail e SMS | Pessoa, App | O próprio | Não |
 | `kagi:messaging:write` | E-mail e SMS | Pessoa | O próprio | Recente |
 | `kagi:branding:write` | Marca | Pessoa, App | O próprio | Sim |
+| `kagi:recovery:read` | Segurança | Pessoa | O próprio | Não |
+| `kagi:recovery:write` | Segurança | Pessoa | O próprio | Recente |
 | `kagi:audit:read` | Trilha de auditoria | Pessoa, App | O próprio | Não |
 | `kagi:tenants:apply` | Tenants | Serviço Kanri | O de um cliente | Não |
 | `kagi:tenants:invite` | Tenants | Operador da Kumi | O de um cliente | Recente |
+| `kagi:tenants:recover` | Tenants | Operador da Kumi | O de um cliente | Recente |
+| `kagi:operators:read` | Operadores | Operador da Kumi | A instalação | Não |
+| `kagi:operators:confirm` | Operadores | Operador da Kumi | A instalação | Recente |
 | `kagi:domains:release` | Tenants | Operador da Kumi | O de um cliente | Recente |
 | `kagi:keys:read` | Chaves de assinatura | Operador da Kumi | A instalação | Não |
 | `kagi:keys:write` | Chaves de assinatura | Operador da Kumi | A instalação | Sim |
@@ -58,9 +63,50 @@ Em **segundo fator**, `Sim` pede a uma pessoa o segundo fator no login, a menos 
 | `kanri:licenses:issue` | Licenças | Operador da Kumi | O de um cliente | Recente |
 | `kanri:tenant_licenses:read` | Licenças | Pessoa, App | O próprio | Não |
 
-<Note>
-O contrato publicado ainda não diz quem chama cada escopo em: Auditoria, Ledger, Webhooks.
-</Note>
+### Auditoria
+
+| Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
+|---|---|---|---|---|
+| `kiroku:audit:read` | Trilha | Pessoa, App | O próprio | Não |
+| `kiroku:audit:verify` | Verificação | Pessoa, App | O próprio | Não |
+| `kiroku:exports:write` | Exportações | Pessoa, App | O próprio | Sim |
+| `kiroku:settings:write` | Configurações da trilha | Pessoa, App | O próprio | Sim |
+
+### Ledger
+
+| Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
+|---|---|---|---|---|
+| `kura:ledgers:read` | Ledgers | Pessoa, App | O próprio | Não |
+| `kura:ledgers:write` | Ledgers | Pessoa, App | O próprio | Não |
+| `kura:assets:read` | Ativos | Pessoa, App | O próprio | Não |
+| `kura:assets:write` | Ativos | Pessoa, App | O próprio | Não |
+| `kura:accounts:read` | Contas | Pessoa, App | O próprio | Não |
+| `kura:accounts:write` | Contas | Pessoa, App | O próprio | Não |
+| `kura:holders:read` | Titulares | Pessoa, App | O próprio | Não |
+| `kura:holders:write` | Titulares | Pessoa, App | O próprio | Não |
+| `kura:balances:read` | Saldos | Pessoa, App | O próprio | Não |
+| `kura:limits:write` | Saldos | Pessoa, App | O próprio | Sim |
+| `kura:statements:read` | Extratos | Pessoa, App | O próprio | Não |
+| `kura:transactions:read` | Transações | Pessoa, App | O próprio | Não |
+| `kura:transactions:write` | Transações | Pessoa, App | O próprio | Sim, e token com DPoP |
+| `kura:transactions:reverse` | Transações | Pessoa, App | O próprio | Sim, e token com DPoP |
+| `kura:holds:read` | Bloqueios | Pessoa, App | O próprio | Não |
+| `kura:holds:write` | Bloqueios | Pessoa, App | O próprio | Sim, e token com DPoP |
+| `kura:routes:read` | Rotas | Pessoa, App | O próprio | Não |
+| `kura:routes:write` | Rotas | Pessoa, App | O próprio | Não |
+| `kura:fees:read` | Tarifas | Pessoa, App | O próprio | Não |
+| `kura:fees:write` | Tarifas | Pessoa, App | O próprio | Sim |
+| `kura:license:read` | Licença | Pessoa, App | O próprio | Não |
+
+### Webhooks
+
+| Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
+|---|---|---|---|---|
+| `nagare:subscriptions:read` | Assinaturas | Pessoa, App | O próprio | Não |
+| `nagare:subscriptions:write` | Assinaturas | Pessoa, App | O próprio | Não |
+| `nagare:deliveries:read` | Entregas | Pessoa, App | O próprio | Não |
+| `nagare:deliveries:write` | Entregas | Pessoa, App | O próprio | Não |
+| `nagare:events:read` | Stream | Pessoa, App | O próprio | Não |
 
 ## O que a Kumi faz no tenant de um cliente
 
@@ -70,6 +116,7 @@ Nos contratos acima, estes são os únicos escopos que alcançam o tenant de out
 |---|---|---|
 | Mantém o login da sua organização igual ao contrato: abre, suspende ou encerra | Serviço Kanri | `kagi:tenants:apply` |
 | Convida o primeiro administrador por email e acompanha o convite. Só a pessoa convidada recebe o link | Operador da Kumi | `kagi:tenants:invite` |
+| Começa a recuperação quando a organização perde todos os administradores. O link vai só para o contato que vocês registraram, e vocês podem cancelar | Operador da Kumi | `kagi:tenants:recover` |
 | Libera um domínio de email que a organização verificou, quando há disputa sobre de quem ele é | Operador da Kumi | `kagi:domains:release` |
 | Lê o cadastro da organização: nome, contrato, plano, produtos e estado | Operador da Kumi | `kanri:tenants:read` |
 | Cria a organização e muda o contrato dela | Operador da Kumi | `kanri:tenants:write` |
