@@ -2,5 +2,5 @@ name: kanri
 title: Tenants
 route_prefix: /kanri
 version: 1.0.0
-source: kumi-blocks/kanri@b20bc3779d480ca4ea2b0c0ab00adf8d186eb05f
-published_at: "2026-12-19"
+source: kumi-blocks/kanri@ad6bc157cb061ac6146c508e20a59667b8132b38
+published_at: "2026-12-22"
