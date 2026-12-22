@@ -177,7 +177,7 @@ O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo
 | Postgres | Kanri usa | estado do Kanri; `DATABASE_MIGRATION_URL` opcional para as migrações |
 | Kafka | Kanri publica | `kanri.tenant.v1` e `kanri.audit.v1` |
 | Kura, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |
-| [Mado](/arquitetura/mado/visao-geral) | chama | o console opera o Kanri com o token da pessoa: tenants, planos e registro; o cliente vê o contrato por `GET /kanri/v1/tenant` |
+| [Mado](/arquitetura/mado/visao-geral) | chama | o console opera o Kanri com o token da pessoa: tenants, planos, licenças e registro; o cliente vê o contrato, liga e desliga as extensões e baixa as licenças |
 | Kiroku | lê | os fatos de `kanri.audit.v1` |
 
 Os produtos nunca chamam o Kanri por tenant. Se o Kanri sair do ar, os produtos seguem com o último estado que têm, e a prontidão deles não cai por isso.
