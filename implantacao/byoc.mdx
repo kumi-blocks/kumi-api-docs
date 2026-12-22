@@ -38,7 +38,21 @@ A borda é o `kumi-gateway`, um Envoy Gateway com três hosts sob o domínio do 
 | Roles e bancos | o Job do `kumi-provision` | o mesmo Job, com um admin que só precisa de `CREATEROLE` e `CREATEDB` | [36](https://github.com/kumi-blocks/architecture/blob/develop/adr/36-postgres-do-ambiente.md) |
 | Object storage | `kumi-objectstore` (S3 compatível no cluster) | o storage gerenciado da nuvem do cliente (S3, Azure Blob ou GCS), com a identidade de workload dela | [33](https://github.com/kumi-blocks/architecture/blob/develop/adr/33-kumi-storage-object-storage-unificado.md) |
 | Observabilidade | o Collector envia ao `kumi-lgtm` (Grafana, Prometheus, Loki e Tempo num pod) | o Collector envia ao destino do cliente; o `kumi-lgtm` fica desligado | [37](https://github.com/kumi-blocks/architecture/blob/develop/adr/37-observabilidade-do-ambiente.md) |
-| Tenants | o Kanri publica o registro | sem plano de controle: o registro vem do `tenants.json` entregue com a licença | [09](https://github.com/kumi-blocks/architecture/blob/develop/adr/09-plano-de-controle.md), [22](https://github.com/kumi-blocks/architecture/blob/develop/adr/22-chave-da-licenca-e-pacote-do-byoc.md) |
+| Tenants | o Kanri publica o registro | sem plano de controle: o registro vem do `tenants.json` entregue com a licença |
+| Extensões | o admin do cliente liga e desliga no Kanri | instalado é ligado: a chave é instalar ou não o chart | [09](https://github.com/kumi-blocks/architecture/blob/develop/adr/09-plano-de-controle.md), [39](https://github.com/kumi-blocks/architecture/blob/develop/adr/39-licenca-emitida-e-guardada-pelo-kanri.md) |
+
+## O que o cliente instala
+
+O cliente instala o Kagi, o Kura e o Mado, sem o Kanri. O Nagare e o Kiroku são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o cliente escolhe instalar ou não o chart de cada um. Nenhum chart depende do outro.
+
+No `tenancy.feed: file`, vão o Kura, o Nagare, o Kiroku e o Mado. O Mado leva também `MADO_CONTRACT_SOURCE: file` e fica sem `MADO_UPSTREAM_KANRI_URL`.
+
+| Sem | O que muda no resto |
+|---|---|
+| Nagare | `MADO_UPSTREAM_NAGARE_URL` vazia. O banco e os tópicos do Nagare saem do `kumi-provision` |
+| Kiroku | `AUDIT_ACCESS_READS: "off"` em todos os serviços e `MADO_UPSTREAM_KIROKU_URL` vazia. O banco, os buckets e os tópicos do Kiroku saem da provisão |
+
+Escreva `"off"` com aspas: sem elas o YAML lê `false`, e o serviço recusa o valor.
 
 ## Segredos
 
@@ -66,7 +80,13 @@ Os serviços só conhecem o OpenTelemetry Collector, por OTLP. Trocar o destino 
 
 ## Licença
 
-Kura e Nagare só sobem com uma licença válida. Ela é um arquivo assinado pela Kumi, entregue num Secret, e verificado sem rede contra as chaves públicas que o binário embute. No BYOC, o pacote traz a licença e o `tenants.json` do tenant do cliente, e uma renovação mantém o mesmo `tid`, para os dados continuarem visíveis pelo RLS ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).
+Kura e Nagare só sobem com uma licença válida. Ela é um arquivo assinado pela Kumi, entregue num Secret, e verificado sem rede contra as chaves públicas que o binário embute. No BYOC, o pacote que o Kanri entrega é um zip com `license.jwt` e `tenants.json`. A licença leva o hash dos bytes exatos do arquivo: Kura e Nagare não sobem com um par que não bate. Os dois vão num Secret só, trocado num `apply` só:
+
+```bash
+kubectl create secret generic kumi-license -n kumi --from-file=license.jwt --from-file=tenants.json --dry-run=client -o yaml | kubectl apply -f -
+```
+
+O chart monta os dois num volume só, sem `subPath`, e o kubelet troca o volume inteiro de uma vez. Não edite nem reformate o `tenants.json`. Uma renovação mantém o mesmo `tid`, para os dados continuarem visíveis pelo RLS. O Kura mostra o que está instalado em `GET /kura/v1/license` ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).
 
 ## Subir e derrubar
 

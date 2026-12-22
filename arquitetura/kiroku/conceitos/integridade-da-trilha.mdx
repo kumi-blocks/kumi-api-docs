@@ -131,6 +131,10 @@ Para uma entrada só, `GET /kiroku/v1/entries/{entry_id}/verify` recalcula o has
 O `/verify` prova que a trilha está íntegra, não que ela está completa em relação ao que os produtos fizeram. O Kiroku grava o que os produtos publicam: um fato que o produto não publicou não está na trilha, e a correção é no outbox do produto.
 </Note>
 
+## Períodos desligados
+
+Se o cliente [desliga o Kiroku](/arquitetura/kanri/conceitos/extensoes), o intervalo fica sem os fatos dele. A cadeia continua válida, porque o `seq` é dado na inserção, e o `/verify` não acusa `gap`. Os fatos de desligar e de ligar, gravados pelo Kanri, marcam o intervalo na própria trilha.
+
 ## Atores: pessoa, app e sistema
 
 A integridade só vale se o ator for confiável. O Kiroku nunca aceita um ator digitado na requisição. Ele vem do token que o produto verificou, e é essa regra, aplicada igual em todos os produtos, que o [ADR 25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md) corrigiu.

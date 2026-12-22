@@ -9,7 +9,7 @@ Os serviços da Kumi não se chamam a cada requisição para decidir se atendem.
 |---|---|---|---|
 | Token de acesso | Kagi | todo serviço com API | JWT ES256 verificado com o JWKS do Kagi |
 | Registro de tenants | Kanri | Kura, Nagare, Kiroku | tópico compactado `kanri.tenant.v1`, em memória em cada processo |
-| Eventos de domínio | cada produto | Nagare, Kiroku | outbox na transação, relay para o Redpanda |
+| Eventos de domínio | cada serviço que muda dado | Nagare, Kiroku | outbox na transação, relay para o Redpanda |
 | Registros de acesso | `kumi-auth`, em cada serviço | Kiroku | log OTLP para o Collector, que escreve em `kumi.access.v1` |
 
 ## Uma requisição de ponta a ponta
@@ -40,9 +40,9 @@ sequenceDiagram
 ```
 
 1. **O token diz quem e o quê.** O Kagi emite o token com o tenant (`tid`), a pessoa ou o app (`sub`) e os escopos. Cada serviço verifica o token sozinho, com o JWKS do Kagi em cache, e confere o escopo que o contrato pede para a operação ([Tokens](/arquitetura/kagi/conceitos/tokens), [Autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis)).
-2. **O registro diz se o tenant pode ser atendido.** O Kanri publica o estado de cada tenant (ativo, suspenso, encerrado) e os produtos contratados. Cada produto mantém o registro em memória e recusa o tenant suspenso ou sem o produto, sem chamar o Kanri ([Isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant)).
+2. **O registro diz se o tenant pode ser atendido.** O Kanri publica o estado de cada tenant (ativo, suspenso, encerrado), os produtos contratados e as [extensões](/arquitetura/kanri/conceitos/extensoes) ligadas. Cada serviço mantém o registro em memória e recusa o tenant suspenso, sem o produto ou com a extensão desligada, sem chamar o Kanri ([Isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant)).
 3. **O banco isola o tenant.** A transação do produto fixa o tenant na sessão do Postgres, e as políticas de RLS só deixam ver as linhas dele.
-4. **O evento sai depois do commit.** A outbox garante que um evento só é publicado se a mudança foi gravada. O Nagare o entrega ao cliente como webhook, e o Kiroku o grava na trilha ([Eventos e webhooks](/arquitetura/nagare/fluxos/eventos-e-webhooks), [Auditoria](/arquitetura/kiroku/fluxos/auditoria)).
+4. **O evento sai depois do commit.** A outbox garante que um evento só é publicado se a mudança foi gravada. Com as extensões ligadas, o Nagare o entrega ao cliente como webhook, e o Kiroku o grava na trilha ([Eventos e webhooks](/arquitetura/nagare/fluxos/eventos-e-webhooks), [Auditoria](/arquitetura/kiroku/fluxos/auditoria)).
 
 ## Pessoas e o console
 
@@ -61,4 +61,4 @@ O operador da Kumi cria o tenant no Kanri. O Kanri grava o tenant e o contrato, 
 
 ## Licença
 
-Em toda instalação, o Kura e o Nagare leem uma licença assinada pela Kumi, num Secret do ambiente, e conferem a assinatura sem rede, com as chaves públicas que o binário embute. A licença diz para qual instalação, quais produtos e até quando. No BYOC, sem o Kanri, o registro de tenants chega num `tenants.json` emitido junto com a licença ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).
+Em toda instalação, o Kura e o Nagare leem uma licença assinada pela Kumi, num Secret do ambiente, e conferem a assinatura sem rede, com as chaves públicas que o binário embute. A licença diz quais produtos e até quando. No BYOC, sem o Kanri na instalação, o registro de tenants chega num `tenants.json` entregue com a licença, e a licença leva o hash dele. O Kanri da Kumi monta os dois a partir do contrato; a assinatura é offline ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).

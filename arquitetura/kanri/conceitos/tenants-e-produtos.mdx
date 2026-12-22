@@ -10,10 +10,12 @@ Um **tenant** é um cliente da Kumi. O Kanri é o dono dele; os produtos só lee
 | Termo | Significado |
 |---|---|
 | Tenant | um cliente. Tem um id UUIDv7 gerado pelo Kanri, que é o `tid` dos tokens e a coluna `tenant_id` dos dados |
-| Tenant de plataforma | o tenant dos operadores da Kumi, `KANRI_PLATFORM_TENANT_ID`. Não tem registro no Kanri: o Kagi o conhece pela própria configuração e recusa receber o estado dele pelo Kanri |
-| Produto | um módulo contratável, como `kura`. `nagare` e `kiroku` entram em todo tenant que tem algum produto |
+| Tenant de plataforma | o tenant dos operadores da Kumi, `KANRI_PLATFORM_TENANT_ID`. O Kanri o cria ao subir, já ativo e sem plano. Contrato, ciclo de vida e extensões recusam esse tenant |
+| Produto | o que se vende, hoje o `kura` |
+| Extensão | `nagare` e `kiroku`: vêm com qualquer produto, e o cliente as [liga e desliga](/arquitetura/kanri/conceitos/extensoes) |
+| Tipo do tenant | `saas` (padrão), `byoc` ou `platform`. Não muda depois de criado |
 | Plano | um nome no catálogo (`starter`, `growth-2027`). Só os termos ficam em versões |
-| Versão de plano | os termos de cada produto: `rate`, `resource_limits` e `meters`. Imutável depois de criada |
+| Versão de plano | os termos de cada produto (`rate`, `resource_limits` e `meters`) e os limites das extensões. Imutável depois de criada |
 | Contrato | `{plan_id, plan_version}` do tenant mais `overrides` opcionais por produto |
 | Entitlement | o que o contrato permite em um produto, já resolvido: `rate`, `resource_limits` e `usage_blocked` |
 | Registro | o estado de todos os tenants, em memória em cada produto, alimentado pelo Kanri |
@@ -35,15 +37,19 @@ erDiagram
         text plan_id
         int version
         jsonb products
+        jsonb extensions
     }
     tenants {
         uuid id
+        text kind
+        date contract_ends_on
         text status
         bigint version
         text plan_id
         int plan_version
         jsonb overrides
         jsonb products
+        jsonb extensions
     }
     close_requests {
         uuid tenant_id
@@ -52,7 +58,7 @@ erDiagram
     }
 ```
 
-A chave estrangeira `(plan_id, plan_version)` faz o contrato apontar para uma versão que existe e não muda. A coluna `tenants.products` guarda os entitlements **já resolvidos**, recalculados quando o contrato muda.
+A chave estrangeira `(plan_id, plan_version)` faz o contrato apontar para uma versão que existe e não muda. A coluna `tenants.products` guarda os produtos **já resolvidos**, recalculados quando o contrato muda. A `tenants.extensions` guarda os limites do plano e as janelas da chave do cliente.
 
 ## Ciclo de vida
 
@@ -60,8 +66,8 @@ A chave estrangeira `(plan_id, plan_version)` faz o contrato apontar para uma ve
 stateDiagram-v2
     [*] --> provisioning: POST /kanri/v1/tenants
     provisioning --> active: o Kagi confirma a organização
-    active --> suspended: suspend, com MFA
-    suspended --> active: reactivate, com MFA
+    active --> suspended: suspend, com MFA recente
+    suspended --> active: reactivate, com MFA recente
     active --> closed: close e approve, dois operadores
     suspended --> closed: close e approve, dois operadores
     closed --> [*]: tombstone, 90 dias depois
@@ -70,35 +76,36 @@ stateDiagram-v2
 | Estado | Produtos | Organização no Kagi |
 |---|---|---|
 | `provisioning` | recusam o tenant (401 `KUMI-0013`) | criada e desligada |
-| `active` | atendem, se o produto está contratado | ligada |
+| `active` | atendem o produto contratado e a extensão ligada | ligada |
 | `suspended` | recusam (401 `KUMI-0013`) | desligada, tokens revogados |
 | `closed` | recusam (401 `KUMI-0013`) | desligada, tokens revogados |
 
 Regras de cada transição:
 
 - **Criar.** O tenant nasce em `provisioning`, com `version` 1. Não existe rota para torná-lo ativo: o reconciliador do Kanri o ativa quando o Kagi confirma a organização (veja [onboarding](/arquitetura/kanri/fluxos/onboarding-de-tenant)).
-- **Suspender.** `reason` é `payment`, `fraud` ou `request`, e vale só a partir de `active`. Exige MFA. O evento sai na mesma transação da mudança, então os produtos recusam o tenant mesmo que o Kagi esteja fora.
-- **Reativar.** Só a partir de `suspended`, com MFA.
-- **Encerrar.** São duas chamadas de operadores diferentes, os dois com MFA. `POST .../close` registra o pedido (motivo de 1 a 500 caracteres) e responde 202; `POST .../close/approve` só passa com outro `sub` e dentro de 24 horas. Pedido vencido, ausente ou aprovado pelo mesmo operador responde 409 `KANRI-0004`. Só um pedido aberto por tenant. O encerramento é definitivo e marca `purge_after` para 90 dias depois.
+- **Suspender.** `reason` é `payment`, `fraud` ou `request`, e vale só a partir de `active`. Exige MFA recente. O evento sai na mesma transação da mudança, então os produtos recusam o tenant mesmo que o Kagi esteja fora.
+- **Reativar.** Só a partir de `suspended`, com MFA recente.
+- **Encerrar.** São duas chamadas de operadores diferentes, os dois com MFA recente. `POST .../close` registra o pedido (motivo de 1 a 500 caracteres) e responde 202; `POST .../close/approve` só passa com outro `sub` e dentro de 24 horas. Pedido vencido, ausente ou aprovado pelo mesmo operador responde 409 `KANRI-0004`. Só um pedido aberto por tenant. O encerramento é definitivo e marca `purge_after` para 90 dias depois.
 - **Remover.** 90 dias depois do encerramento, o `worker` publica o tombstone, o tenant sai do registro e some das listas e do `GET`. O Kanri só tira o tenant do registro: apagar os dados dele nos produtos não é feito pelo Kanri.
 
 Pedir uma transição que o estado não permite, inclusive repetir a mesma, responde 409 `KANRI-0002`. A idempotência de uma chamada vem da `Idempotency-Key`, não do estado.
 
 ### Versão
 
-`version` sobe a cada mudança do que os produtos veem: o estado, os produtos e os limites. Uma troca de contrato que não altera os entitlements resolvidos não sobe a versão e não publica evento. Os produtos aplicam um registro só se a versão é maior que a que já têm, então eventos repetidos ou fora de ordem não desfazem nada.
+`version` sobe a cada mudança do que os produtos veem: o estado, os produtos, as extensões e os limites. Uma troca de contrato que não altera os entitlements resolvidos não sobe a versão e não publica evento. Os produtos aplicam um registro só se a versão é maior que a que já têm, então eventos repetidos ou fora de ordem não desfazem nada.
 
-O estado no Kagi tem uma versão própria, `identity.desired_version`, que sobe a cada mudança que o Kagi precisa saber: o estado do tenant e a lista de nomes de produtos.
+O estado no Kagi tem uma versão própria, `identity.desired_version`, que sobe a cada mudança que o Kagi precisa saber: o estado do tenant e a lista de nomes de produtos e extensões disponíveis. Ligar ou desligar uma extensão não muda essa lista.
 
 ## Contrato e produtos
 
-O contrato diz **quais produtos** o tenant tem e com que termos. Um exemplo de resolução: o plano `starter` v2 tem `kura` com `rate` de 100 rps e `resource_limits` de `ledgers` igual a 10. O tenant tem uma exceção em `kura` com `ledgers` igual a 50. Os entitlements resolvidos são `kura` com `rate` 100 rps e `ledgers` 50, mais `nagare` e `kiroku` sem limites.
+O contrato diz **quais produtos** o tenant tem e com que termos. Um exemplo de resolução: o plano `starter` v2 tem `kura` com `rate` de 100 rps e `resource_limits` de `ledgers` igual a 10. O tenant tem uma exceção em `kura` com `ledgers` igual a 50. Os entitlements resolvidos são `kura` com `rate` 100 rps e `ledgers` 50, mais as extensões `nagare` e `kiroku`, com os limites do plano, se ele tiver.
 
 Regras:
 
 - `rate` de uma exceção substitui o do plano; cada entrada de `resource_limits` substitui a de mesmo nome;
 - uma exceção só vale para produto que a versão do plano tem;
-- `meters` ficam no Kanri e não vão para o registro.
+- `meters` ficam no Kanri e não vão para o registro;
+- trocar o contrato não liga nem desliga extensão.
 
 O que cada campo faz nos produtos hoje, e a licença assinada que acompanha o contrato, estão em [licenciamento](/arquitetura/kanri/fluxos/licenciamento).
 
@@ -126,9 +133,9 @@ flowchart LR
 - Sem batimento por `TENANCY_FEED_STALE_AFTER` (90 s), o produto só emite um aviso: continua atendendo com o último estado. A prontidão não cai por falha do Kanri.
 - Um produto sem Kafka (BYOC) lê um arquivo `tenants.json`, com o mesmo formato de registro (`TENANCY_FEED=file`).
 
-O `Gate` decide a admissão de cada requisição HTTP, sem consultar o Kanri: tenant desconhecido, `provisioning`, `suspended` ou `closed` dá 401 `KUMI-0013`; produto fora do mapa dá 403 `KUMI-0003`; `usage_blocked` dá 403 `KUMI-0016`. Os consumidores de eventos não passam pelo `Gate`: um evento gravado antes de uma suspensão ainda precisa ser processado, e eles tomam o tenant do envelope.
+O `Gate` decide a admissão de cada requisição HTTP, sem consultar o Kanri: tenant desconhecido, `provisioning`, `suspended` ou `closed` dá 401 `KUMI-0013`; produto fora do mapa dá 403 `KUMI-0003`; extensão desligada dá 403 `KUMI-0018`; `usage_blocked` dá 403 `KUMI-0016`. Os consumidores de eventos não passam pelo `Gate`: um evento gravado antes de uma suspensão ainda precisa ser processado, e eles tomam o tenant do envelope.
 
-Os workers que percorrem todos os tenants (relay do outbox, holds, agendador, entrega) usam a lista do registro, com todos os estados. Um tenant suspenso ainda tem eventos a publicar; quem recusa escritas novas é o `Gate`.
+Os workers que percorrem todos os tenants (relay do outbox, holds, agendador, entrega) usam a lista do registro, com todos os estados, menos os tenants `byoc` e `platform`. Um tenant suspenso ainda tem eventos a publicar; quem recusa escritas novas é o `Gate`.
 
 ## Isolamento dos dados: RLS por tenant
 
@@ -146,7 +153,7 @@ sequenceDiagram
     C->>A: requisição com token
     A->>A: verifica o token e lê o tid
     A->>G: resolve o tenant pelo registro
-    G-->>A: tenant ativo e produto contratado
+    G-->>A: tenant ativo, produto contratado ou extensão ligada
     A->>S: tenant no contexto
     S->>DB: set_config kumi.tenant_id na transação
     S->>DB: consultas do produto
@@ -166,7 +173,7 @@ O Kanri é a exceção, de propósito: seu banco guarda dados da plataforma, sem
 Quem exige isolamento físico recebe uma **instalação dedicada**: o mesmo artefato do BYOC, rodando na nuvem da Kumi. Não existe um terceiro modo no produto.
 
 <Note>
-No BYOC o código e o RLS são os mesmos, com um tenant só. Esse tenant é o do `tenants.json`, e o `tid` não pode mudar numa renovação, ou os dados antigos ficam invisíveis para as políticas.
+No BYOC o código e o RLS são os mesmos, com um tenant só. Esse tenant é o do `tenants.json`, que o Kanri monta, e o `tid` não muda numa renovação, ou os dados antigos ficam invisíveis para as políticas.
 </Note>
 
 ## ADRs

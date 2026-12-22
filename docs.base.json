@@ -60,7 +60,8 @@
               "arquitetura/kanri/visao-geral",
               "arquitetura/kanri/fluxos/onboarding-de-tenant",
               "arquitetura/kanri/fluxos/licenciamento",
-              "arquitetura/kanri/conceitos/tenants-e-produtos"
+              "arquitetura/kanri/conceitos/tenants-e-produtos",
+              "arquitetura/kanri/conceitos/extensoes"
             ]
           },
           {

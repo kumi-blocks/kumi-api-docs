@@ -3,6 +3,22 @@ title: "Changelog"
 description: "Mudanças da API Ledger, a mais recente primeiro."
 ---
 
+<Update label="2026-12-22 · 63403fc" description="Contrato 1.0.0, de kumi-blocks/kura">
+
+### PUT /kura/v1/accounts/&#123;account_id&#125;/balances/&#123;asset&#125;
+-  the response header `WWW-Authenticate` was added for the status `401`
+
+### DELETE /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees
+-  the response header `WWW-Authenticate` was added for the status `401`
+
+### PUT /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees
+-  the response header `WWW-Authenticate` was added for the status `401`
+
+### GET /kura/v1/license
+-  endpoint added
+
+</Update>
+
 <Update label="2026-12-19 · e8d57ba" description="Contrato 1.0.0, de kumi-blocks/kura">
 Primeira versão publicada.
 </Update>

@@ -1,0 +1,106 @@
+---
+title: "Extensões: Nagare e Kiroku"
+description: "O Nagare e o Kiroku não são produtos: são extensões que o admin do cliente liga e desliga. O que muda em cada estado, quando vale e o que não se recupera."
+---
+
+A Kumi separa três coisas:
+
+| Tipo | Quais | Como entra |
+|---|---|---|
+| Produto | o que se vende, hoje o `kura` | pelo contrato |
+| Extensão | `nagare` (eventos e webhooks) e `kiroku` (trilha de auditoria) | vem com qualquer produto; o cliente liga e desliga |
+| Plataforma | `kagi`, `kanri`, `mado` | não aparece em contrato |
+
+O plano só põe limites numa extensão, no bloco `extensions` da versão do plano. Uma extensão dentro de `products` é recusada. Um tenant novo na nuvem da Kumi (`saas`) nasce com **todas as extensões desligadas**: o cliente liga o que vai usar.
+
+<Warning>
+Até o cliente ligar o Kiroku, o que as pessoas e os apps dele fazem não entra na trilha, e esse período não se recupera. As [exceções](#as-exceções-do-kiroku) continuam entrando.
+</Warning>
+
+## Quem liga e desliga
+
+Só o admin do cliente, em `PUT /kanri/v1/tenant/extensions/{name}`:
+
+```json
+{ "enabled": false, "reason": "não usamos webhooks por enquanto" }
+```
+
+- Escopo `kanri:extensions:write`, com [segundo fator recente](/arquitetura/libs/conceitos/autenticacao-nas-apis#segundo-fator-por-escopo). Um app é recusado. Exige `Idempotency-Key`.
+- O operador da Kumi vê o estado e não tem rota para mudar.
+- Pedir o estado que já vale, ou que já está marcado para valer, responde 200 sem mudar nada.
+- Tenant que não está `active` responde 409 `KANRI-0002`. Tenant `byoc` ou `platform` responde 409 `KANRI-0012`.
+
+A resposta traz `enabled` (agora), `desired` (o que foi pedido), `effective_at` (só quando os dois diferem), `always_on` e `resource_limits`. `GET /kanri/v1/tenant` mostra o mesmo para cada extensão.
+
+## A mudança vale 2 minutos depois
+
+Ligar e desligar valem no `effective_at`, 2 minutos depois do pedido. É mais que os 90 s que um registro leva para ser dado como velho, então todo consumidor em dia conhece a mudança antes dela valer.
+
+O registro de tenants leva os períodos em que a extensão esteve ligada (`windows`, com `from` e `to`), ou `always_on` onde não há chave. Numa extensão que nunca foi ligada, `windows` é vazio. Um exemplo com o Kiroku ligado e o Nagare já desligado:
+
+```json
+"extensions": {
+  "kiroku": { "windows": [{ "from": "2027-01-02T10:00:00Z" }] },
+  "nagare": { "windows": [{ "from": "2027-01-02T10:00:00Z", "to": "2027-02-01T09:00:00Z" }] }
+}
+```
+
+Um evento é julgado pelo instante dele (`ce_time`), não pelo da leitura. Atraso, reentrega e replay dão o mesmo resultado. O Nagare exige também que a extensão esteja ligada **agora**.
+
+Na dúvida, aceita: tenant desconhecido, registro velho ou registro no formato antigo, sem o bloco `extensions`. O erro custa trabalho, não perda.
+
+Janelas fechadas há mais de 30 dias saem do registro, menos a última. Cada extensão tem no máximo 100 janelas.
+
+```mermaid
+sequenceDiagram
+    participant A as Admin do cliente
+    participant K as Kanri
+    participant T as kanri.tenant.v1
+    participant S as Nagare, Kiroku, Kura
+    A->>K: PUT /kanri/v1/tenant/extensions/kiroku
+    K-->>A: desired false, effective_at = agora + 2 min
+    K->>T: registro com a janela fechada em effective_at
+    T-->>S: registro em memória
+    Note over S: até effective_at, segue ligada
+    Note over S: depois, os eventos do intervalo só avançam o offset
+```
+
+## O que "desligada" significa
+
+| | Nagare desligado | Kiroku desligado |
+|---|---|---|
+| Eventos novos | não são guardados nem entregues | não entram na trilha, com as exceções abaixo |
+| API | 403 `KUMI-0018` em toda rota | leitura, verificação e export abertos; `PUT /kiroku/v1/settings` responde 403 `KUMI-0018` |
+| Loops por tenant | os rápidos param; uma passada por hora cuida do que já existe | os rápidos param; uma passada por hora assina, arquiva, exporta, publica e purga |
+| Dados guardados | assinaturas e segredos ficam; entregas pendentes terminam como `dead`, com o motivo | nada é apagado antes da hora: retenção e arquivo seguem |
+| Acessos | | Kura e Nagare param de emitir registros de acesso do tenant; o Kiroku descarta os que chegam |
+
+<Warning>
+**O período desligado não se recupera.** Não há captura retroativa. No Kiroku, a cadeia de hash não quebra, e o primeiro fato de um recurso depois da volta aparece como linha de base. No Nagare, ao religar as assinaturas voltam a receber os eventos novos; as entregas `dead` só saem por `retry`, `replays` ou `recover`.
+</Warning>
+
+### As exceções do Kiroku
+
+Com o Kiroku desligado, continuam entrando na trilha:
+
+- os fatos do Kanri (`kanri.audit.recorded.v1`), inclusive o próprio desligamento;
+- os atos de um operador da Kumi naquele tenant, marcados com o cabeçalho `kumi_operator`.
+
+Assim o cliente continua vendo o que a Kumi fez com ele. O `audit_log` do Kagi também continua, e os lançamentos do Kura são imutáveis por conta própria.
+
+## BYOC: instalado é ligado
+
+Numa instalação do cliente não há chave. A escolha é instalar ou não o chart do Nagare e do Kiroku. O `tenants.json` traz as duas extensões com `always_on`, e a rota de ligar e desligar recusa um tenant `byoc`. Sem Kiroku instalado, cada serviço roda com `AUDIT_ACCESS_READS=off`.
+
+## ADRs
+
+- [41: Nagare e Kiroku são extensões](https://github.com/kumi-blocks/architecture/blob/develop/adr/41-nagare-e-kiroku-sao-extensoes.md)
+
+<CardGroup cols={2}>
+  <Card title="Licenciamento" href="/arquitetura/kanri/fluxos/licenciamento">
+    Por que as extensões não entram na licença.
+  </Card>
+  <Card title="Tenants e produtos" href="/arquitetura/kanri/conceitos/tenants-e-produtos">
+    O modelo de tenant, plano e contrato.
+  </Card>
+</CardGroup>

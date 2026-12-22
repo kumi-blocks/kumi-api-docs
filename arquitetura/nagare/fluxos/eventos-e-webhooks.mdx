@@ -22,7 +22,7 @@ sequenceDiagram
     R->>K: publica com os headers ce e a chave tenant:agregado
     R->>OB: marca a linha como publicada
     K->>I: entrega o registro ao grupo platform-nagare-ingest
-    I->>I: confere o catálogo e os produtos contratados do tenant
+    I->>I: confere se o Nagare está ligado, o catálogo e o que o tenant tem
     I->>DB: grava o evento com o seq do tenant
     I->>DB: cria uma entrega por assinatura que recebe o tipo
     I->>K: confirma o offset
@@ -53,14 +53,18 @@ O mesmo mecanismo vale para todo produto que publica. O Nagare usa o relay só p
 
 ## 3. O Nagare ingere
 
-O worker `ingest` é um consumidor da lib no grupo `platform-nagare-ingest`. O tenant vem só do `ce_tenantid` do envelope, sem consulta ao registro: um evento escrito antes de uma suspensão ainda é processado (ADR 21). O caso de uso `IngestEvent` decide:
+O worker `ingest` é um consumidor da lib no grupo `platform-nagare-ingest`. O tenant vem só do `ce_tenantid` do envelope, sem o `Gate` da API: um evento escrito antes de uma suspensão ainda é processado (ADR 21). O consumidor só começa depois da primeira carga do registro.
+
+Antes de abrir span ou transação, ele olha os cabeçalhos. O evento entra se o Nagare estava ligado no `ce_time` **e** está ligado agora; senão, só o offset avança, e o descarte conta em `kumi.events.refused`. Na dúvida (tenant desconhecido, registro velho ou no formato antigo), entra.
+
+Depois, o caso de uso `IngestEvent` decide:
 
 | Situação | O que acontece |
 |---|---|
 | O tipo não está no catálogo do Nagare | Ignorado, o offset é confirmado |
 | `data` não é JSON | Erro permanente: vai direto para `platform-nagare-ingest.dlq` |
 | O registro de tenants ainda não conhece o tenant | Erro comum: o consumidor tenta de novo na memória, 5 vezes, e depois manda para a DLQ do grupo |
-| O produto do tipo não é contratado pelo tenant | O evento é descartado: nem é guardado nem entregue |
+| O produto ou a extensão do tipo não é do tenant | O evento é descartado: nem é guardado nem entregue |
 | Caso contrário | Grava o evento e cria as entregas, em uma transação |
 
 Dentro da transação:
@@ -77,7 +81,7 @@ O mesmo registro em `events` alimenta a leitura por cursor. Quem lê `GET /nagar
 
 ## 4. O dispatch assina e envia
 
-O worker `dispatch` roda um laço por tenant, a cada 1 s, com até 10 lotes seguidos por rodada enquanto houver entregas.
+O worker `dispatch` roda um laço por tenant com o Nagare ligado, a cada 1 s, com até 10 lotes seguidos por rodada enquanto houver entregas.
 
 **Pegar as entregas.** Uma transação trava, por advisory lock, o despacho do tenant (só um dispatcher pega entregas do tenant por vez) e escolhe as entregas `pending` que:
 
