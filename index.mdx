@@ -5,7 +5,7 @@ description: "Blocos financeiros que um cliente contrata e roda no SaaS ou na pr
 
 A Kumi é um conjunto de blocos para construir produtos financeiros: um ledger de partidas dobradas, identidade, registro de tenants, eventos com webhooks, trilha de auditoria e um console web. Cada bloco é um serviço com repositório, banco e API próprios. Todos partilham as mesmas bibliotecas, o mesmo token e o mesmo jeito de isolar tenants.
 
-O produto que o cliente contrata é o financeiro, hoje o ledger. A plataforma (identidade, tenants, eventos, auditoria e console) vem junto e não é vendida sozinha.
+O produto que o cliente contrata é o financeiro, hoje o ledger. A plataforma (identidade, tenants e console) vem junto e não é vendida sozinha. Os eventos com webhooks (Nagare) e a trilha de auditoria (Kiroku) são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o cliente as liga e desliga.
 
 ```mermaid
 flowchart LR

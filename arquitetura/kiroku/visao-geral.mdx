@@ -3,7 +3,9 @@ title: "Kiroku: visão geral"
 description: "A trilha de auditoria do cliente: como os fatos dos produtos viram uma cadeia de hash por tenant, onde ela mora e como o cliente a lê e a verifica."
 ---
 
-O Kiroku (記録, registro) é a trilha de auditoria do cliente. Ele responde "quem fez o quê, em qual produto, e quando" para um tenant, com prova de que a trilha não foi alterada depois de gravada. O desenho está nos ADRs [23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md) e [25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md).
+O Kiroku (記録, registro) é a trilha de auditoria do cliente. Ele responde "quem fez o quê, em qual produto, e quando" para um tenant, com prova de que a trilha não foi alterada depois de gravada. Ele é uma [extensão](/arquitetura/kanri/conceitos/extensoes), não um produto: vem com qualquer produto, e o admin do cliente a liga e desliga. Um tenant novo nasce com ela ligada.
+
+O desenho está nos ADRs [23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md) e [25](https://github.com/kumi-blocks/architecture/blob/develop/adr/25-correcoes-do-kiroku-revogacao-ator-de-app-produto-contratado.md).
 
 O Kiroku **registra o que os produtos publicam**. Ele não decide o que é auditado: cada produto publica os seus fatos pelo próprio outbox, e o Kiroku grava. Um fato que falta se corrige no produto, não no Kiroku.
 
@@ -123,6 +125,24 @@ Duas regras valem para os dois caminhos:
 
 O que o Kiroku guarda de um fato de domínio é o diff do recurso, não o recurso inteiro: o antes e o depois dos campos não pessoais e, dos pessoais, só o nome do campo que mudou. O Kiroku mantém o último estado de cada alvo (`target_states`), fora da cadeia, e guarda dos campos pessoais só um HMAC-SHA256 com sal da própria linha. Um agregado que ele não conhece trata todo campo como pessoal. O primeiro fato de um recurso aparece como linha de base (`details.baseline`).
 
+## Ligado e desligado
+
+O registro traz os períodos em que o cliente manteve o Kiroku ligado, ou `always_on` onde não há chave: o tenant da plataforma, a conta de um cliente BYOC e uma instalação BYOC. A mudança vale 2 minutos depois do pedido.
+
+| Peça | Com o Kiroku desligado |
+|---|---|
+| Fatos | vale o instante do evento (`ce_time`). O que é do intervalo só avança o offset, sem abrir transação |
+| Exceção | os fatos do Kanri (`kanri.audit.recorded.v1`) e os atos de um operador da Kumi (cabeçalho `kumi_operator`) entram sempre |
+| Acessos (`kumi.access.v1`) | descartados na chegada, sem exceção. O próprio Kiroku para de emitir os dele |
+| Laços por tenant | os rápidos param. Uma passada na virada e outra a cada `KIROKU_IDLE_INTERVAL` (padrão 1 h) assinam, arquivam, exportam, publicam o outbox e purgam |
+| API | leitura, verificação e export abertos; um export pode levar até uma hora. `PUT /kiroku/v1/settings` responde 403 `KUMI-0018` |
+
+Os consumidores esperam a primeira carga do registro antes de começar. Na dúvida (tenant desconhecido, registro velho ou no formato antigo), o evento entra.
+
+**O intervalo não se recupera.** A cadeia não quebra, porque o `seq` é dado na inserção. O primeiro fato de um recurso depois da volta é linha de base: o último estado conhecido é de antes, e usá-lo atribuiria a uma pessoa tudo o que mudou no intervalo.
+
+A trilha da própria Kumi não depende da chave de nenhum cliente. O ato de um operador vai para a trilha do tenant e para a do tenant da plataforma, que tem o Kiroku sempre ligado.
+
 ## Armazenamento
 
 Um schema Postgres, `<DATABASE_SCHEMA>_kiroku` (por padrão `kiroku_kiroku`), compartilhado por todos os tenants sob row level security. Toda tabela com `tenant_id` tem a política `NULLIF(current_setting('kumi.tenant_id', true), '')` e `FORCE`: uma transação sem tenant não vê nem grava nada.
@@ -175,7 +195,7 @@ A API fica em `/kiroku/v1`, atrás da borda (`api.kumi.dev`). O tenant sai só d
 | `GET /kiroku/v1/settings` | `kiroku:audit:read` |
 | `PUT /kiroku/v1/settings` | `kiroku:settings:write` |
 
-`kiroku:exports:write` e `kiroku:settings:write` são marcados `step_up` no contrato. A listagem aceita os filtros `from`, `to`, `source`, `kind`, `actor`, `action`, `target_type`, `target_id` e `result`, com cursor. Uma exportação (`csv` ou `ndjson`) é gerada em segundo plano e fica disponível por 7 dias; sem bucket de exportações, `POST /kiroku/v1/exports` responde `409` `KIROKU-0004`.
+`kiroku:exports:write` e `kiroku:settings:write` são marcados `step_up` no contrato, e a API impõe a marca: uma pessoa sem MFA recebe 401. A listagem aceita os filtros `from`, `to`, `source`, `kind`, `actor`, `action`, `target_type`, `target_id` e `result`, com cursor. Uma exportação (`csv` ou `ndjson`) é gerada em segundo plano e fica disponível por 7 dias; sem bucket de exportações, `POST /kiroku/v1/exports` responde `409` `KIROKU-0004`.
 
 As leituras da trilha são auditadas como as de qualquer produto: a listagem, a leitura e a verificação de uma entrada e o download de exportação são `x-kumi-audit: sensitive`. Quem lê a trilha aparece na trilha.
 
@@ -194,17 +214,17 @@ O Nagare traz `kiroku.entry.recorded.v1` e `kiroku.checkpoint.signed.v1` no cat�
 | Serviço | O que o Kiroku usa dele |
 |---|---|
 | Kagi | JWKS para validar o token (`AUTH_JWKS_URL`), audiência `kiroku`, aviso de rotação de chave (`AUTH_ROTATION_BROKERS`); publica `kagi.audit.v1` |
-| Kanri | registro de tenants: quais tenants existem e se contrataram `kiroku` (`TENANCY_FEED=kafka`); publica `kanri.audit.v1` |
+| Kanri | registro de tenants: quais tenants existem e quando o Kiroku esteve ligado (`TENANCY_FEED=kafka`); publica `kanri.audit.v1` |
 | Kura, Nagare | publicam os fatos que o Kiroku grava; com `AUDIT_ACCESS_READS=kiroku`, recebem dele a política de leitura |
 | Redpanda | entrada dos fatos e dos acessos, saída dos eventos do Kiroku |
 | OTel Collector | leva os registros de acesso a `kumi.access.v1` |
 | `kumi-keys` | assinatura dos checkpoints, anel `kiroku-checkpoint` (local ou Vault) |
 | `kumi-storage` | os buckets do archive e das exportações ([ADR 33](https://github.com/kumi-blocks/architecture/blob/develop/adr/33-kumi-storage-object-storage-unificado.md)) |
 
-A API só admite tenant ativo que contratou `kiroku`; o tenant que não contratou recebe `KUMI-0003`.
+A API só admite tenant ativo. Ler, verificar e exportar seguem abertos com a extensão desligada; a escrita de configuração responde `KUMI-0018`.
 
 <Note>
-No BYOC, o Kiroku roda sozinho com `TENANCY_FEED=file`, um tenant, sem Kanri e sem Nagare, e aceita qualquer emissor OIDC que o `kumi-auth` aceite. Sem object storage não há arquivo nem expurgo de mudanças. Sem porta de chaves não há checkpoint. Veja [BYOC](/implantacao/byoc).
+No BYOC, o Kiroku pode rodar sem Nagare e sem Kanri, com `TENANCY_FEED=file` e um tenant. Aceita qualquer emissor OIDC que o `kumi-auth` aceite. Instalado é ligado, e ele não confere licença. Sem object storage não há arquivo nem expurgo de mudanças. Sem porta de chaves não há checkpoint. Veja [BYOC](/implantacao/byoc).
 </Note>
 
 ## Próximas páginas

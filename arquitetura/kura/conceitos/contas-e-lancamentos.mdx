@@ -132,11 +132,12 @@ O worker `closing` fecha cada dia de cada ledger, no fuso do ledger, e publica o
 | `kura:accounts:read` e `kura:accounts:write` | Contas |
 | `kura:holders:read` e `kura:holders:write` | Titulares |
 | `kura:balances:read` | Saldos |
-| `kura:limits:write` | Limite de cheque especial (pede MFA de novo no console: marca `step_up`) |
+| `kura:limits:write` | Limite de cheque especial (marca `step_up`: uma pessoa precisa de MFA, e a API exige) |
 | `kura:statements:read` | Extrato e fechamentos diários |
 | `kura:transactions:read`, `kura:transactions:write`, `kura:transactions:reverse` | Ler, lançar e agendar, estornar |
 | `kura:holds:read` e `kura:holds:write` | Holds |
-| `kura:routes:read`, `kura:routes:write`, `kura:fees:read`, `kura:fees:write` | Rotas e pacotes de tarifas. A simulação de tarifas pede `kura:fees:read` |
+| `kura:routes:read`, `kura:routes:write`, `kura:fees:read`, `kura:fees:write` | Rotas e pacotes de tarifas. A simulação de tarifas pede `kura:fees:read`; `kura:fees:write` tem a marca `step_up` |
+| `kura:license:read` | Ver a [licença](/arquitetura/kanri/fluxos/licenciamento) instalada (`GET /kura/v1/license`) |
 
 `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write` movem dinheiro e só aceitam token com DPoP. Um token de pessoa precisa provar MFA. Escrita não implica leitura: peça os dois. A fonte de verdade dos escopos é `internal/platform/httpkit/scopes.go`, e o catálogo do Kagi é montado a partir dele ([ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md)).
 

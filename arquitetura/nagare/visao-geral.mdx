@@ -3,7 +3,9 @@ title: "Nagare: visão geral"
 description: "O hub de streaming da Kumi: como o Nagare leva os eventos dos produtos ao cliente por webhook assinado ou por leitura com cursor."
 ---
 
-O Nagare leva ao cliente os eventos dos produtos que o tenant contratou. Ele consome os tópicos do Kura e do Kiroku, cria uma entrega por assinatura do tenant e chama o endpoint do cliente com assinatura [Standard Webhooks](https://www.standardwebhooks.com/), com novas tentativas, circuito por assinatura e reenvio manual. O cliente também lê os mesmos eventos por cursor em `GET /nagare/v1/events`.
+O Nagare é uma [extensão](/arquitetura/kanri/conceitos/extensoes), não um produto: vem com qualquer produto, e o admin do cliente a liga e desliga. Um tenant novo nasce com ela desligada.
+
+Ele leva ao cliente os eventos dos produtos que o tenant contratou e das extensões. Ele consome os tópicos do Kura e do Kiroku, cria uma entrega por assinatura do tenant e chama o endpoint do cliente com assinatura [Standard Webhooks](https://www.standardwebhooks.com/), com novas tentativas, circuito por assinatura e reenvio manual. O cliente também lê os mesmos eventos por cursor em `GET /nagare/v1/events`.
 
 É um repositório, um módulo Go e um binário (`platform-nagare`), em [`nagare`](https://github.com/kumi-blocks/nagare). Os subcomandos do binário são `migrate up|status`, `openapi` e `healthcheck`.
 
@@ -17,7 +19,7 @@ O Nagare entrega eventos que os produtos publicam. Ele não cria eventos de neg�
 |---|---|
 | Consome os tópicos de eventos públicos do Kura e do Kiroku | Publicar eventos de negócio |
 | Guarda cada evento por 30 dias e dá a ele um número de ordem por tenant (`seq`) | Criar tópicos Kafka: quem cria é o provisionamento do ambiente |
-| Cria uma entrega por assinatura que recebe o tipo do evento | Decidir quais produtos o tenant contratou: o registro do Kanri diz |
+| Cria uma entrega por assinatura que recebe o tipo do evento | Decidir o que o tenant contratou ou ligou: o registro do Kanri diz |
 | Assina e envia o webhook, com novas tentativas e desligamento automático | Entregar em outro destino que não seja uma URL HTTPS do cliente |
 | Deixa o cliente recuperar o que perdeu: leitura por cursor, `recover`, `replays`, `redeliver` | Garantir ordem entre eventos: a garantia é pelo menos uma vez, e o recurso em `data` traz a `version` |
 
@@ -88,7 +90,9 @@ O mesmo binário roda em dois deployments, escolhidos por `RUN_MODE`:
 | `cleanup` | Marca como `dead` as entregas pendentes vencidas e apaga o que passou da retenção. Também roda o `webhook-rewrap`, que recifra segredos antigos | Um laço por tenant, a cada 10 min (`NAGARE_CLEANUP_INTERVAL`) |
 | `relay` | Publica o outbox do próprio Nagare (os fatos `nagare.audit.recorded.v1`) em `nagare.audit.v1` | Um laço por tenant, a cada 1 s |
 
-Os laços por tenant ficam sob um supervisor que relê o registro de tenants a cada 5 s (`NAGARE_TENANT_SCAN_INTERVAL`). Um tenant novo ganha os laços sem reiniciar o processo, e um tenant que sai do registro perde os laços. O supervisor roda para o tenant em qualquer estado, inclusive suspenso: as entregas em andamento terminam (ADR 21).
+Os laços por tenant ficam sob um supervisor que relê o registro de tenants a cada 5 s (`NAGARE_TENANT_SCAN_INTERVAL`). Os laços rápidos rodam só para o tenant com o Nagare ligado, em qualquer estado, inclusive suspenso: as entregas em andamento terminam (ADR 21). Um tenant novo ganha os laços sem reiniciar o processo, e um tenant que sai do registro perde os laços. Tenants `byoc` e `platform` não têm laço.
+
+Com o Nagare desligado, uma passada ao desligar e outra a cada hora cuidam do outbox, da retenção, da troca de chave e das entregas pendentes, que terminam como `dead` com o motivo.
 
 ## Pacotes
 
@@ -103,7 +107,7 @@ Os laços por tenant ficam sob um supervisor que relê o registro de tenants a c
 | `internal/webhooks/adapters/postgres` | Armazenamento: assinaturas, eventos, entregas, outbox de auditoria |
 | `internal/webhooks/adapters/egress` | Política de destino e o cliente HTTP que envia o webhook |
 | `internal/webhooks/adapters/keyport` | Cifra dos segredos sobre a porta de chaves do `kumi-keys` |
-| `internal/webhooks/adapters/tenants` | Produtos contratados lidos do registro de tenants |
+| `internal/webhooks/adapters/tenants` | Produtos e extensões lidos do registro de tenants |
 | `internal/platform/bootstrap` | Montagem do processo, supervisor de tenants, licença, rate limit |
 | `migrations/nagare` | Migrações goose, embutidas no binário |
 
@@ -119,7 +123,7 @@ O catálogo é o arquivo `internal/webhooks/domain/catalog.yaml`. Um tipo que n�
 | `kiroku.checkpoint.signed.v1` | `kiroku.checkpoint.v1` |
 | `nagare.subscription.disabled.v1` | nenhum: o Nagare o emite, com `origin: nagare` |
 
-Os tópicos que o consumidor assina saem desse catálogo. O ADR 08 manda o Nagare ler só tipos públicos, e o catálogo embutido é a lista desses tipos. A lista exata que o tenant pode assinar é a de `GET /nagare/v1/event-types`, filtrada pelos produtos que ele contratou.
+Os tópicos que o consumidor assina saem desse catálogo. O ADR 08 manda o Nagare ler só tipos públicos, e o catálogo embutido é a lista desses tipos. A lista exata que o tenant pode assinar é a de `GET /nagare/v1/event-types`, filtrada pelos produtos que ele contratou e pelas extensões que vêm com eles.
 
 ## Backbone de streaming
 
@@ -159,15 +163,15 @@ A API e os workers usam roles diferentes. Os workers `dispatch`, `cleanup` e `re
 
 | Serviço | Para quê | Como |
 |---|---|---|
-| Kanri | Dizer quais tenants existem, em que estado, e quais produtos cada um contratou | Registro de tenants da `kumi-tenancy`, em memória: `TENANCY_FEED=kafka` (tópico `kanri.tenant.v1`) ou `file` |
+| Kanri | Dizer quais tenants existem, em que estado, o que cada um contratou e se o Nagare está ligado | Registro de tenants da `kumi-tenancy`, em memória: `TENANCY_FEED=kafka` (tópico `kanri.tenant.v1`) ou `file` |
 | Kagi | Emitir o token da API | A `kumi-auth` verifica o token com as chaves públicas do Kagi e acompanha a rotação |
 | Kura, Kiroku | Publicar os eventos que o Nagare entrega | Tópicos Kafka do catálogo |
 | Kiroku | Guardar a trilha de auditoria do Nagare | Lê `nagare.audit.v1`. As leituras de `GET /nagare/v1/events` são marcadas como acesso sensível (`x-kumi-audit: sensitive`) para a trilha |
 | `kumi-keys` | Cifrar o segredo de assinatura de cada assinatura | Porta de chaves sobre Vault, arquivo local ou AWS (`KEYS_PROVIDER`) |
-| `kumi-license` | Licença do produto `nagare` | O processo não sobe sem licença válida. Vencida, só a criação de assinatura é recusada (`403 KUMI-0017`) |
+| `kumi-license` | Licença da instalação | O processo não sobe sem uma licença válida com ao menos um produto, que bata com a fonte dos tenants ([o par](/arquitetura/kanri/fluxos/licenciamento)). Vencida, só a criação de assinatura é recusada (`403 KUMI-0017`) |
 | Valkey | Rate limit exato no SaaS | `RATELIMIT_BACKEND=valkey`; o padrão é `memory` |
 
-Cada rota segue a ordem do ADR 02: token, escopo, tenant e rate limit (`429 KUMI-0012`, chave `tid:nagare`). O tenant vem só do `tid` do token.
+Cada rota segue a ordem do ADR 02: token, escopo, tenant e rate limit (`429 KUMI-0012`, chave `tid:nagare`). O tenant vem só do `tid` do token. Com o Nagare desligado, toda rota responde 403 `KUMI-0018`.
 
 ## Escopos
 
@@ -192,6 +196,9 @@ Nenhum escopo do Nagare tem marca (nenhum movimenta dinheiro nem pede step-up). 
   </Card>
   <Card title="ADR 15: kumi-events" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/15-kumi-events-implementacao-do-08.md">
     Como a lib implementa o ADR 08.
+  </Card>
+  <Card title="ADR 41: extensões" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/41-nagare-e-kiroku-sao-extensoes.md">
+    O que ligar e desligar faz no Nagare.
   </Card>
   <Card title="ADR 18: cursor e reentrega" href="https://github.com/kumi-blocks/architecture/blob/develop/adr/18-nagare-leitura-por-cursor-recuperacao-e-reentrega.md">
     Leitura por cursor, recuperação, reentrega e desligamento automático.

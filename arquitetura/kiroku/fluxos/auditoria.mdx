@@ -7,6 +7,8 @@ Esta página segue uma ação do começo ao fim. O exemplo é a leitura de um ti
 
 Os produtos não chamam o Kiroku. Eles escrevem um registro e seguem. O Kiroku lê esse registro depois, de forma assíncrona. Uma falha do Kiroku não derruba a requisição do cliente.
 
+O exemplo supõe o Kiroku [ligado](/arquitetura/kanri/conceitos/extensoes) para o tenant. Desligado, o Kura nem emite o registro de acesso.
+
 ## Visão do fluxo
 
 ```mermaid
@@ -48,6 +50,8 @@ O `kumi-auth` é o middleware de cada produto. Ele roda, nesta ordem, a validaç
 A marca `x-kumi-audit: sensitive` mora no contrato OpenAPI da operação. O `kumi-auth` a lê quando monta a política de rotas, junto com o `operationId`. Só o valor `sensitive` existe.
 
 A decisão de gravar é local e usa só memória (`accessaudit.ShouldRecord`):
+
+Antes de tudo, o tenant precisa ter o Kiroku ligado. Sem ele, o Kura e o Nagare não gravam nada, nem negação. Na dúvida, gravam.
 
 | Requisição | Vai para a trilha? |
 |---|---|
@@ -106,6 +110,8 @@ flowchart LR
   D --> E["Diff contra o último estado do alvo"]
   E --> F["Entrada na cadeia change"]
 ```
+
+O fato de um período em que o Kiroku esteve desligado não entra, menos os do Kanri e os atos de um operador da Kumi. O primeiro fato de um recurso depois da volta é linha de base.
 
 O ator vem dos headers `ce_actorid` e `ce_actortype` do evento, que o produto monta a partir do token (`BuildEventActor` da `kumi-auth`: `app` quando `sub` é vazio ou igual a `client_id`, senão `user`; sem token, `system` com o nome do job). O fato de auditoria `<produto>.audit.recorded.v1` do Kagi, do Kanri e do Nagare entra do mesmo modo, com a ação, o alvo e o resultado que o produto informou, inclusive as ações que falharam.
 

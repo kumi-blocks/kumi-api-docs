@@ -13,7 +13,7 @@ Uma entrega é a ligação entre um evento e uma assinatura. Ela tem três estad
 |---|---|
 | `pending` | Espera a próxima tentativa (`next_attempt_at`) ou está sendo enviada agora |
 | `delivered` | O endpoint respondeu `2xx` |
-| `dead` | A validade de 72 h acabou sem sucesso |
+| `dead` | A validade de 72 h acabou sem sucesso, ou o tenant desligou o Nagare |
 
 ```mermaid
 stateDiagram-v2
@@ -21,6 +21,7 @@ stateDiagram-v2
     pending --> pending: falha, nova tentativa agendada
     pending --> delivered: o endpoint responde 2xx
     pending --> dead: passou a validade de 72 h
+    pending --> dead: Nagare desligado
     dead --> pending: retry, replays, recover ou redeliver
     delivered --> pending: recover ou redeliver
     delivered --> [*]: apagada pela limpeza depois de 30 dias
@@ -28,6 +29,8 @@ stateDiagram-v2
 ```
 
 A validade (`expires_at`) é contada a partir da criação da entrega (`NAGARE_DELIVERY_MAX_AGE`, padrão 72 h). Há dois caminhos para `dead`: uma tentativa que falha depois da validade, e o worker `cleanup`, que marca como `dead` toda entrega `pending` vencida. O segundo cobre as entregas que nunca são tentadas, como as de uma assinatura pausada ou desligada.
+
+Há um terceiro: o tenant [desliga o Nagare](/arquitetura/kanri/conceitos/extensoes). As pendentes terminam como `dead`, com o motivo em `last_error`. O envio em curso termina e é registrado. Ao religar, assinaturas e segredos continuam lá, os eventos do período não são recuperados, e essas entregas só voltam por `retry`, `replays` ou `recover`.
 
 ## Estados da assinatura
 
@@ -109,7 +112,7 @@ O desligamento acontece em uma única transação:
 2. O evento `nagare.subscription.disabled.v1` entra pelo mesmo caminho da ingestão: ganha `seq`, aparece na leitura por cursor e gera entregas para as outras assinaturas do tenant que casam com o tipo. O `data` é a assinatura como o `GET` a devolve.
 3. Um fato `nagare.audit.recorded.v1` é gravado no outbox, com o ator `system`.
 
-Os eventos continuam sendo guardados em `events` durante o desligamento, e as entregas já pendentes ficam paradas até a validade. Para voltar, o cliente muda `status` para `active` e chama `recover` desde quando o endpoint parou, dentro dos 30 dias. Nada se perde no intervalo.
+Os eventos continuam sendo guardados em `events` durante o desligamento, e as entregas já pendentes ficam paradas até a validade. Para voltar, o cliente muda `status` para `active` e chama `recover` desde quando o endpoint parou, dentro dos 30 dias. Nada se perde no intervalo. Isso vale para a assinatura desligada, não para a extensão desligada: nela, os eventos não são guardados.
 
 ## Retenção
 

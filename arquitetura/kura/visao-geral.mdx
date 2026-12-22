@@ -3,7 +3,7 @@ title: "Kura: visão geral"
 description: "O ledger da Kumi: as duas superfícies de API, os workers, os schemas do Postgres com tabelas particionadas, a outbox e os eventos que o Kura publica."
 ---
 
-O Kura é o ledger da Kumi: o produto financeiro que guarda ledgers, ativos, contas, saldos, lançamentos em partidas dobradas, holds, estornos, tarifas, titulares e fechamentos diários de cada tenant. É um produto vendido separado, sobre a plataforma (Kagi, Kanri, Nagare, Kiroku e Mado). O repositório é [`kura`](https://github.com/kumi-blocks/kura/tree/develop) e gera um binário, `core-kura`.
+O Kura é o ledger da Kumi: o produto financeiro que guarda ledgers, ativos, contas, saldos, lançamentos em partidas dobradas, holds, estornos, tarifas, titulares e fechamentos diários de cada tenant. É o produto que se vende, sobre a plataforma (Kagi, Kanri e Mado) e com as [extensões](/arquitetura/kanri/conceitos/extensoes) Nagare e Kiroku. O repositório é [`kura`](https://github.com/kumi-blocks/kura/tree/develop) e gera um binário, `core-kura`.
 
 O Kura não autentica pessoas (Kagi), não cria tenants (Kanri), não entrega webhooks (Nagare) e não guarda a trilha de auditoria (Kiroku). Ele valida o token que o Kagi emitiu, aceita os tenants que o Kanri publicou e publica um evento para cada mudança.
 
@@ -21,6 +21,8 @@ O `RUN_MODE` escolhe se o processo roda API, workers ou os dois. Dentro de cada 
 | `core-kura-scheduler-worker` | `KURA_WORKERS=scheduler` | Lança as transações agendadas na data |
 | `core-kura-closing-worker` | `KURA_WORKERS=closing` | Fecha cada dia de cada ledger e publica o relatório |
 | `core-kura-partitions-worker` | `KURA_WORKERS=partitions` | Cria as partições mensais à frente do relógio |
+
+Os workers que passam por todos os tenants pulam os do tipo `byoc` (o Kura dele roda na instalação do cliente) e `platform`.
 
 `RUN_MODE=all` com os dois seletores completos serve para desenvolvimento e para um BYOC pequeno. O binário ainda aceita os subcomandos `migrate up|status`, `partitions ensure`, `reproject --tenant`, `openapi` e `healthcheck`.
 
@@ -154,9 +156,9 @@ flowchart LR
 |---|---|
 | Kagi | O JWKS dos access tokens (`AUTH_JWKS_URL`) para validar o token localmente, e o tópico `kagi.access.v1` para recusar token emitido antes de uma revogação. O `/readyz` só responde 200 depois de ler esse tópico até o fim da janela de `AUTH_REVOCATION_LOOKBACK`. Com `AUTH_ROTATION_BROKERS`, o tópico `kagi.key.v1` derruba o cache do JWKS numa rotação de chave |
 | Kanri | O registro de tenants (`TENANCY_FEED`: `kafka` com o tópico `kanri.tenant.v1`, ou `file` com um `tenants.json` para BYOC, dev e testes). Sem ele o Kura não sobe. O registro admite o tenant do token e lista os tenants que os workers percorrem |
-| Kiroku | Só com `AUDIT_ACCESS_READS=kiroku`: o Kura lê a política de cada tenant em `kiroku.settings.v1` para decidir quais leituras registrar |
+| Kiroku | Só com `AUDIT_ACCESS_READS=kiroku`: o Kura lê a política de cada tenant em `kiroku.settings.v1` para decidir quais leituras registrar. Um tenant com o Kiroku desligado não gera registro de acesso. O outbox publica sempre |
 | Nagare, Kiroku | Consomem os eventos `kura.*.v1`. Não chamam o Kura |
-| Licença | O processo não sobe sem licença válida do produto `kura` (`kumi-license`). Com a licença vencida ele sobe, mas só a criação de ledger é recusada (`KUMI-0017`); lançamentos, holds, estornos e leituras seguem (ADR 04) |
+| Licença | O processo não sobe sem licença válida do produto `kura` (`kumi-license`), que bata com a fonte dos tenants: com `file`, o hash do `tenants.json`; com `kafka`, sem hash ([o par](/arquitetura/kanri/fluxos/licenciamento)). `GET /kura/v1/license` mostra a instalada. Com a licença vencida ele sobe, mas só a criação de ledger é recusada (`KUMI-0017`); lançamentos, holds, estornos e leituras seguem (ADR 04) |
 
 ## Onde continuar
 
