@@ -1,0 +1,95 @@
+---
+title: "Integrar com o Kura"
+description: "O que você vai construir, o vocabulário do ledger e como criar no console o app que o seu servidor usa."
+---
+
+Este guia leva o seu servidor do zero à primeira transação no Kura, o ledger da Kumi. No fim você terá um ledger, um titular, duas contas e um depósito de R\$ 500,00 lançado, com o código para repetir chamadas sem lançar duas vezes e receber webhooks.
+
+Você precisa de acesso ao console e de um servidor com Node.js ou Go. Os exemplos usam bibliotecas públicas de JWT e chamadas HTTP comuns.
+
+## O caminho
+
+<Steps>
+  <Step title="Criar o app">
+    Nesta página: o app dá ao seu servidor um client ID e um segredo.
+  </Step>
+  <Step title="Pedir o token">
+    O servidor troca o segredo por um token de até 5 minutos, ligado a uma chave dele. Veja [Token e DPoP](/integracao/kura/token-e-dpop).
+  </Step>
+  <Step title="Lançar a primeira transação">
+    Ledger, ativo, titular, contas e transação, nessa ordem. Veja [Primeira transação](/integracao/kura/primeira-transacao).
+  </Step>
+  <Step title="Tratar repetição e erros">
+    O que repetir, com que chave, e o que corrigir. Veja [Repetição e erros](/integracao/kura/repeticao-e-erros).
+  </Step>
+  <Step title="Receber webhooks">
+    O seu sistema é avisado de cada transação. Veja [Webhooks](/integracao/kura/webhooks).
+  </Step>
+  <Step title="Ir para produção">
+    Confira a [lista antes de produção](/integracao/kura/producao).
+  </Step>
+</Steps>
+
+## O vocabulário
+
+| Termo | O que é |
+|---|---|
+| Ledger | O livro que agrupa contas e transações. Uma transação só move valor entre contas do mesmo ledger |
+| Ativo (`asset`) | A moeda ou unidade, como `BRL`, com o número de casas decimais |
+| Titular (`holder`) | A pessoa (CPF) ou empresa (CNPJ) dona de contas |
+| Conta (`account`) | Onde o saldo fica. Uma conta pode ter saldo em mais de um ativo |
+| Transação (`transaction`) | Uma lista de pernas (`legs`), cada uma um débito ou um crédito. Por ativo, a soma dos débitos é igual à dos créditos |
+| App | A identidade do seu servidor na Kumi |
+| Escopo | Uma permissão com nome fixo, como `kura:accounts:write` |
+
+## Os endereços
+
+| Para | Endereço |
+|---|---|
+| Pedir o token | `https://auth.kumi.dev/api/login/oauth/access_token` |
+| Chamar o Kura | `https://api.kumi.dev/kura/v1` |
+
+Se a Kumi roda na infraestrutura da sua empresa, troque os dois hosts pelos da sua instalação.
+
+A sua organização vem do token. Ela nunca vai no caminho, no corpo ou em um cabeçalho.
+
+## Criar o app no console
+
+<Steps>
+  <Step title="Abra Apps">
+    No menu do console, em **Access**, abra **Apps** e clique em **Create app**.
+  </Step>
+  <Step title="Dê um nome e escolha os escopos">
+    Use um app por sistema e marque só os escopos que ele usa. Para este guia, os da tabela abaixo.
+  </Step>
+  <Step title="Guarde o segredo">
+    Ao criar, o console mostra o **Client secret** uma única vez. Copie-o direto para o cofre de segredos do seu servidor. O **Client ID** continua visível na página do app.
+  </Step>
+</Steps>
+
+| Escopo | Usado para |
+|---|---|
+| `kura:ledgers:write` | Criar o ledger |
+| `kura:assets:write` | Criar o ativo |
+| `kura:holders:write` | Criar o titular |
+| `kura:accounts:write` | Criar contas |
+| `kura:accounts:read` | Encontrar uma conta pelo seu identificador |
+| `kura:transactions:write` | Lançar transações |
+| `kura:transactions:read` | Encontrar uma transação pelo seu identificador |
+| `kura:balances:read` | Ler saldos |
+
+Um escopo de escrita não dá leitura: marque os dois quando precisar dos dois.
+
+Ledger e ativo costumam ser criados uma vez. Depois disso, abra o app, tire `kura:ledgers:write` e `kura:assets:write` e clique em **Save scopes**. A mudança vale a partir do próximo token. Tire também os dois da lista de escopos do seu código.
+
+<Note>
+Para criar um app, você precisa ter permissão para gerir apps, entrar com o segundo fator, quando a sua organização o exige, e ter cada escopo que vai dar ao app. Se o console recusar, peça a um administrador da organização.
+</Note>
+
+<Warning>
+O segredo fica só no servidor. Não o coloque em aplicativo móvel, em código de navegador, no repositório nem em log. Quem tem o segredo pode agir como o seu app.
+</Warning>
+
+### Trocar o segredo
+
+O segredo de um app não muda. Para trocá-lo, crie outro app com os mesmos escopos, publique o servidor com o client ID e o segredo novos e, quando nada mais usar o antigo, apague-o em **Delete app**. Os tokens do app apagado deixam de valer.

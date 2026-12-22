@@ -1,0 +1,397 @@
+---
+title: "Primeira transação"
+description: "Criar o ledger, o ativo, o titular e as contas, lançar um depósito e ler o saldo, com os corpos e as respostas de cada chamada."
+---
+
+A ordem importa: cada passo usa o `id` que o anterior devolveu. Guarde esses ids no seu banco assim que a resposta chegar.
+
+Todas as chamadas levam `Authorization: DPoP` e a prova, como em [Token e DPoP](/integracao/kura/token-e-dpop). Os ids e as datas são ilustrativos.
+
+## 1. Criar o ledger
+
+`POST /kura/v1/ledgers`
+
+```json Corpo
+{
+  "name": "Carteira digital",
+  "timezone": "America/Sao_Paulo"
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-00000000a001",
+  "name": "Carteira digital",
+  "timezone": "America/Sao_Paulo",
+  "version": 1,
+  "created_at": "2026-12-22T13:00:00.000Z"
+}
+```
+
+O nome é único na sua organização. O fuso define o dia do fechamento diário e não muda depois. Sem ele, vale `UTC`.
+
+## 2. Criar o ativo, se ainda não existe
+
+`POST /kura/v1/assets`
+
+```json Corpo
+{
+  "code": "BRL",
+  "name": "Real brasileiro",
+  "scale": 2
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-00000000a002",
+  "code": "BRL",
+  "name": "Real brasileiro",
+  "scale": 2,
+  "version": 1,
+  "created_at": "2026-12-22T13:00:01.000Z"
+}
+```
+
+O ativo vale para todos os ledgers da organização. Um `409` `KUMI-0006` aqui diz que o `BRL` já existe: siga em frente. O código e a escala não mudam depois.
+
+`scale` é o número de casas decimais. Os valores são sempre um inteiro na menor unidade, enviado como texto: com escala 2, `"50000"` é R\$ 500,00.
+
+## 3. Criar o titular
+
+`POST /kura/v1/holders`
+
+```json Corpo
+{
+  "type": "company",
+  "document": "11.222.333/0001-81",
+  "name": "Acme Ltda"
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-00000000c001",
+  "type": "company",
+  "document": "11222333000181",
+  "name": "Acme Ltda",
+  "status": "active",
+  "version": 1,
+  "created_at": "2026-12-22T13:00:02.000Z"
+}
+```
+
+Use `company` com CNPJ ou `individual` com CPF. O documento tem os dígitos conferidos, é único na organização e não muda depois.
+
+## 4. Criar as contas
+
+Um depósito precisa de dois lados: a conta do cliente, que recebe, e uma conta sua, que representa o dinheiro que entrou. Aqui ela se chama Liquidação.
+
+`POST /kura/v1/accounts`, primeiro a conta de liquidação:
+
+```json Corpo
+{
+  "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+  "alias": "@liquidacao",
+  "external_id": "liquidacao",
+  "name": "Liquidação",
+  "normal_side": "debit"
+}
+```
+
+Depois a do cliente, ligada ao titular:
+
+```json Corpo
+{
+  "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+  "alias": "@cliente-42",
+  "external_id": "cliente-42",
+  "name": "Acme Ltda",
+  "holder_id": "0198a2c4-0000-7000-8000-00000000c001"
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-00000000b002",
+  "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+  "alias": "@cliente-42",
+  "external_id": "cliente-42",
+  "name": "Acme Ltda",
+  "holder_id": "0198a2c4-0000-7000-8000-00000000c001",
+  "normal_side": "credit",
+  "allow_overdraft": false,
+  "status": "active",
+  "version": 1,
+  "created_at": "2026-12-22T13:00:04.000Z"
+}
+```
+
+`normal_side` diz o que aumenta o saldo da conta. Na conta do cliente vale o padrão, `credit`: um crédito soma e um débito subtrai. Na de liquidação, `debit`: um débito soma. Ele não muda depois de aberta a conta.
+
+`alias` é único no ledger e `external_id` é único na organização. Use em `external_id` o identificador da conta no seu sistema.
+
+## 5. Lançar o depósito
+
+`POST /kura/v1/transactions`, com o cabeçalho `Idempotency-Key`, que aqui é obrigatório:
+
+```http
+Idempotency-Key: 0198a2c4-7d10-7000-8000-0000000000e1
+```
+
+```json Corpo
+{
+  "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+  "external_id": "deposito-0001",
+  "description": "Depósito",
+  "legs": [
+    {
+      "account_id": "0198a2c4-0000-7000-8000-00000000b001",
+      "direction": "debit",
+      "asset": "BRL",
+      "amount": "50000"
+    },
+    {
+      "account_id": "0198a2c4-0000-7000-8000-00000000b002",
+      "direction": "credit",
+      "asset": "BRL",
+      "amount": "50000"
+    }
+  ]
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-00000000d001",
+  "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+  "type": "posting",
+  "external_id": "deposito-0001",
+  "description": "Depósito",
+  "entries": [
+    {
+      "id": "0198a2c4-0000-7000-8000-00000000e001",
+      "account_id": "0198a2c4-0000-7000-8000-00000000b001",
+      "direction": "debit",
+      "asset": "BRL",
+      "amount": "50000",
+      "balance_key": "default",
+      "kind": "principal",
+      "balance_before": "0",
+      "balance_after": "50000",
+      "version": 1
+    },
+    {
+      "id": "0198a2c4-0000-7000-8000-00000000e002",
+      "account_id": "0198a2c4-0000-7000-8000-00000000b002",
+      "direction": "credit",
+      "asset": "BRL",
+      "amount": "50000",
+      "balance_key": "default",
+      "kind": "principal",
+      "balance_before": "0",
+      "balance_after": "50000",
+      "version": 1
+    }
+  ],
+  "version": 1,
+  "created_at": "2026-12-22T13:00:05.000Z"
+}
+```
+
+As pernas valem todas ou nenhuma. Uma transação lançada não é editada: para desfazê-la, use `POST /kura/v1/transactions/{transaction_id}/reversal`, com o escopo `kura:transactions:reverse`.
+
+Para uma transferência entre dois clientes, use o mesmo corpo: `debit` na conta que paga e `credit` na que recebe. Se a que paga não tem saldo e não permite ficar negativa, a resposta é `422` `KURA-0001` e nada é lançado.
+
+## 6. Ler o saldo
+
+A resposta da escrita já traz o saldo depois de cada perna, em `balance_after`. Se isso basta, não leia de novo.
+
+As rotas `GET` respondem de uma cópia que fica em dia em geral em menos de 1 segundo. Para garantir que a leitura já inclui a sua escrita, envie em `min_version` a `version` da perna daquela conta:
+
+`GET /kura/v1/accounts/0198a2c4-0000-7000-8000-00000000b002/balances/BRL?min_version=1`
+
+```json Resposta 200
+{
+  "account_id": "0198a2c4-0000-7000-8000-00000000b002",
+  "asset": "BRL",
+  "balance_key": "default",
+  "posted": "50000",
+  "on_hold": "0",
+  "available": "50000",
+  "version": 1,
+  "updated_at": "2026-12-22T13:00:05.000Z"
+}
+```
+
+Se a cópia ainda não chegou lá, a resposta é `409` `KUMI-0006` com `Retry-After`: espere esses segundos e leia de novo. Sem `min_version`, você pode receber o saldo anterior, ou `404` em algo recém-criado.
+
+Para ler outro recurso logo depois de criá-lo, envie a `version` que a criação devolveu.
+
+## O programa completo
+
+Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo). Rode uma vez: o nome do ledger, o documento e os `external_id` são únicos, e uma segunda execução recebe `409`.
+
+<Tabs>
+  <Tab title="TypeScript">
+    Rode com `node primeira-transacao.ts`, na mesma pasta do `kumi.ts`.
+
+    ```ts primeira-transacao.ts
+    import { callKura } from "./kumi.ts";
+
+    interface Resource {
+      id: string;
+      version: number;
+    }
+
+    interface Transaction extends Resource {
+      entries: { account_id: string; version: number }[];
+    }
+
+    const ledger = await callKura<Resource>("POST", "/kura/v1/ledgers", {
+      body: { name: "Carteira digital", timezone: "America/Sao_Paulo" },
+    });
+
+    await callKura("POST", "/kura/v1/assets", {
+      body: { code: "BRL", name: "Real brasileiro", scale: 2 },
+    });
+
+    const holder = await callKura<Resource>("POST", "/kura/v1/holders", {
+      body: { type: "company", document: "11.222.333/0001-81", name: "Acme Ltda" },
+    });
+
+    const settlement = await callKura<Resource>("POST", "/kura/v1/accounts", {
+      body: {
+        ledger_id: ledger.id,
+        alias: "@liquidacao",
+        external_id: "liquidacao",
+        name: "Liquidação",
+        normal_side: "debit",
+      },
+    });
+
+    const customer = await callKura<Resource>("POST", "/kura/v1/accounts", {
+      body: {
+        ledger_id: ledger.id,
+        alias: "@cliente-42",
+        external_id: "cliente-42",
+        name: "Acme Ltda",
+        holder_id: holder.id,
+      },
+    });
+
+    const transaction = await callKura<Transaction>("POST", "/kura/v1/transactions", {
+      idempotencyKey: "0198a2c4-7d10-7000-8000-0000000000e1",
+      body: {
+        ledger_id: ledger.id,
+        external_id: "deposito-0001",
+        description: "Depósito",
+        legs: [
+          { account_id: settlement.id, direction: "debit", asset: "BRL", amount: "50000" },
+          { account_id: customer.id, direction: "credit", asset: "BRL", amount: "50000" },
+        ],
+      },
+    });
+
+    const entry = transaction.entries.find((e) => e.account_id === customer.id)!;
+    const balance = await callKura("GET", `/kura/v1/accounts/${customer.id}/balances/BRL`, {
+      query: { min_version: String(entry.version) },
+    });
+    console.log(balance);
+    ```
+  </Tab>
+  <Tab title="Go">
+    Rode com `go run .`, na raiz do módulo `example.com/integracao`.
+
+    ```go main.go
+    package main
+
+    import (
+    	"context"
+    	"fmt"
+    	"log"
+    	"os"
+
+    	"example.com/integracao/kumi"
+    )
+
+    type resource struct {
+    	ID      string `json:"id"`
+    	Version int64  `json:"version"`
+    }
+
+    type transaction struct {
+    	resource
+    	Entries []struct {
+    		AccountID string `json:"account_id"`
+    		Version   int64  `json:"version"`
+    	} `json:"entries"`
+    }
+
+    func main() {
+    	if err := run(context.Background()); err != nil {
+    		log.Fatal(err)
+    	}
+    }
+
+    func run(ctx context.Context) error {
+    	client, err := kumi.NewClient(os.Getenv("KUMI_CLIENT_ID"), os.Getenv("KUMI_CLIENT_SECRET"))
+    	if err != nil {
+    		return err
+    	}
+
+    	var ledger, holder, settlement, customer resource
+    	if err := client.Call(ctx, "POST", "/kura/v1/ledgers", "", map[string]any{
+    		"name": "Carteira digital", "timezone": "America/Sao_Paulo",
+    	}, &ledger); err != nil {
+    		return err
+    	}
+    	if err := client.Call(ctx, "POST", "/kura/v1/assets", "", map[string]any{
+    		"code": "BRL", "name": "Real brasileiro", "scale": 2,
+    	}, nil); err != nil {
+    		return err
+    	}
+    	if err := client.Call(ctx, "POST", "/kura/v1/holders", "", map[string]any{
+    		"type": "company", "document": "11.222.333/0001-81", "name": "Acme Ltda",
+    	}, &holder); err != nil {
+    		return err
+    	}
+    	if err := client.Call(ctx, "POST", "/kura/v1/accounts", "", map[string]any{
+    		"ledger_id": ledger.ID, "alias": "@liquidacao", "external_id": "liquidacao",
+    		"name": "Liquidação", "normal_side": "debit",
+    	}, &settlement); err != nil {
+    		return err
+    	}
+    	if err := client.Call(ctx, "POST", "/kura/v1/accounts", "", map[string]any{
+    		"ledger_id": ledger.ID, "alias": "@cliente-42", "external_id": "cliente-42",
+    		"name": "Acme Ltda", "holder_id": holder.ID,
+    	}, &customer); err != nil {
+    		return err
+    	}
+
+    	var deposit transaction
+    	if err := client.Call(ctx, "POST", "/kura/v1/transactions", "0198a2c4-7d10-7000-8000-0000000000e1", map[string]any{
+    		"ledger_id": ledger.ID, "external_id": "deposito-0001", "description": "Depósito",
+    		"legs": []map[string]any{
+    			{"account_id": settlement.ID, "direction": "debit", "asset": "BRL", "amount": "50000"},
+    			{"account_id": customer.ID, "direction": "credit", "asset": "BRL", "amount": "50000"},
+    		},
+    	}, &deposit); err != nil {
+    		return err
+    	}
+
+    	for _, entry := range deposit.Entries {
+    		if entry.AccountID != customer.ID {
+    			continue
+    		}
+    		var balance map[string]any
+    		path := fmt.Sprintf("/kura/v1/accounts/%s/balances/BRL?min_version=%d", customer.ID, entry.Version)
+    		if err := client.Call(ctx, "GET", path, "", nil, &balance); err != nil {
+    			return err
+    		}
+    		fmt.Println(balance)
+    	}
+    	return nil
+    }
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+A chave de idempotência está fixa só para o exemplo. No seu sistema, gere um UUID por operação e grave-o antes de chamar. Veja [Repetição e erros](/integracao/kura/repeticao-e-erros).
+</Note>

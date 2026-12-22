@@ -1,0 +1,56 @@
+---
+title: "Antes de produção"
+description: "A lista para conferir antes de mover dinheiro de verdade pela sua integração com o Kura."
+---
+
+Confira cada item antes de abrir a integração para os seus clientes.
+
+## App e segredo
+
+- O app tem só os escopos que o servidor usa. Os de criar ledger e ativo saíram depois da configuração inicial.
+- Cada sistema tem o próprio app.
+- O segredo está em um cofre e não aparece no repositório, em log nem em código que roda no cliente.
+- A equipe sabe trocar o segredo: [criar outro app, publicar e apagar o antigo](/integracao/kura/comece-aqui#trocar-o-segredo).
+- Se a sua organização usa a lista de IPs da API, os IPs de saída de todos os servidores estão nela.
+
+## Token e DPoP
+
+- O token fica na memória e é renovado antes de vencer, sem um pedido novo a cada chamada.
+- O código compara o `scope` recebido com o pedido.
+- Cada tentativa assina uma prova nova. Nenhuma camada de HTTP repete a chamada com a prova antiga.
+- A chave privada não sai do processo e não é gravada em log.
+- O relógio dos servidores é sincronizado por NTP.
+
+## Dinheiro
+
+- Os valores são inteiros na menor unidade, do banco até a API, sem ponto flutuante.
+- A chave de idempotência e o corpo são gravados antes da primeira tentativa.
+- Toda transação leva um `external_id` do seu sistema.
+- Uma operação sem resposta fica pendente e é retomada com a mesma chave.
+- Falta de saldo e conta bloqueada têm um caminho no seu produto, sem repetição automática.
+
+## Erros
+
+- O código decide pelo `code` do erro.
+- `429` respeita `Retry-After`, e as demais repetições têm limite e espera crescente.
+- O log guarda `code` e `trace_id`, sem o token, a prova nem o documento do titular.
+
+## Webhooks
+
+- O Nagare está ligado e o endpoint responde `2xx` em até 10 segundos.
+- A assinatura é conferida sobre o corpo cru, e uma entrega sem assinatura válida é recusada.
+- O `webhook-id` é único no seu banco.
+- Alguém acompanha as entregas com falha na página do webhook.
+
+## Ensaio
+
+Rode a integração de ponta a ponta com valores pequenos, em um ledger e contas criados para isso, e confira:
+
+- repetir uma transação com a mesma chave devolve o mesmo `id` e o cabeçalho `Idempotent-Replayed: true`;
+- a leitura com `min_version` mostra o saldo novo;
+- uma transação sem saldo é recusada com `KURA-0001`;
+- o webhook da transação chega e passa na conferência da assinatura.
+
+<Warning>
+Transações não são apagadas. O que você lançar no ensaio fica no ledger de ensaio, e o que precisar ser desfeito é estornado.
+</Warning>

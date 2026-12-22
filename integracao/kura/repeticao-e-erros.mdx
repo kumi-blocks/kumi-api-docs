@@ -1,0 +1,117 @@
+---
+title: "Repetição e erros"
+description: "Como repetir uma chamada sem lançar duas vezes, qual identificador usar e o que fazer com cada erro do Kura."
+---
+
+Uma chamada pode falhar sem que você saiba se ela foi executada: a rede caiu, ou o tempo acabou. Este é o caso que mais importa em um ledger, e o Kura o resolve com dois identificadores.
+
+## Os dois identificadores
+
+| | `Idempotency-Key` | `external_id` |
+|---|---|---|
+| O que identifica | Esta tentativa de operação e suas repetições | O objeto no seu sistema: o pedido, o depósito, a conta |
+| Onde vai | Cabeçalho | Corpo |
+| Se repetir | Devolve a resposta original, sem lançar de novo | `409` `KUMI-0006`: já existe |
+| Por quanto tempo vale | 7 dias | Sempre |
+| Obrigatório | Ao lançar, estornar e agendar transações, e ao criar, capturar e cancelar holds | Não, mas envie sempre |
+
+Use os dois em toda transação. A chave torna a repetição segura, e o `external_id` impede um lançamento duplo depois dos 7 dias e serve para encontrar a transação depois.
+
+Ao criar ledger, ativo, titular e conta, a chave não tem efeito. Quem impede a duplicata é o que é único: o nome do ledger, o código do ativo, o documento do titular, o `alias` e o `external_id` da conta.
+
+## Lançar com segurança
+
+<Steps>
+  <Step title="Grave antes de chamar">
+    Gere um UUID para a chave e grave-o no seu banco, junto do `external_id` e do corpo, antes da primeira tentativa.
+  </Step>
+  <Step title="Chame">
+    Envie a chave e o corpo gravados.
+  </Step>
+  <Step title="Sem resposta, repita igual">
+    Repita com a **mesma chave** e o **mesmo corpo**, e com uma prova DPoP nova. Se a primeira tentativa foi executada, você recebe a resposta dela, com o cabeçalho `Idempotent-Replayed: true`.
+  </Step>
+  <Step title="Grave o resultado">
+    Guarde o `id` da transação e marque a operação como concluída.
+  </Step>
+</Steps>
+
+<Warning>
+Uma recusa de negócio também fica guardada na chave. Se a transação foi recusada por falta de saldo (`KURA-0001`) e o saldo entrou depois, repetir com a mesma chave devolve a mesma recusa. Para tentar de novo, use uma chave nova.
+</Warning>
+
+A mesma chave com outro corpo é `422` `KUMI-0008`. Isso indica um erro no seu código: uma chave nunca serve para duas operações.
+
+### Conferir se algo já existe
+
+| Recurso | Como encontrar |
+|---|---|
+| Transação | `GET /kura/v1/transactions?external_id=deposito-0001` |
+| Conta | `GET /kura/v1/accounts?external_id=cliente-42` |
+| Ativo | `GET /kura/v1/assets/BRL`, com o escopo `kura:assets:read` |
+
+As listas vêm da mesma cópia de leitura dos saldos: algo criado há menos de 1 segundo pode ainda não aparecer.
+
+As listas de ledgers e de titulares não filtram por nome nem por documento. Guarde o `id` deles assim que a criação responder.
+
+## O formato do erro
+
+Todo erro do Kura é `application/problem+json`:
+
+```json Erro
+{
+  "type": "https://kumi.dev/errors/KUMI-0001",
+  "title": "Validation failed",
+  "status": 400,
+  "code": "KUMI-0001",
+  "detail": "the request has invalid fields",
+  "instance": "/kura/v1/transactions",
+  "errors": [
+    { "field": "body.legs[0].amount", "code": "KUMI-0010" }
+  ],
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+}
+```
+
+Decida pelo `code`, nunca pelo `title` ou pelo `detail`, que são texto para pessoas. Registre o `trace_id` no seu log e informe-o ao pedir suporte.
+
+## O que fazer com cada erro
+
+### Repita
+
+Com a mesma chave, o mesmo corpo e uma prova nova.
+
+| Resposta | Como repetir |
+|---|---|
+| Sem resposta, `500` `KUMI-0014` ou `503` `KUMI-0015` | Espere um tempo que cresce a cada tentativa, com variação aleatória |
+| `429` `KUMI-0012`: acima do limite | Espere os segundos de `Retry-After`. O limite é da organização, somando todos os apps dela |
+| `409` `KUMI-0009`: a mesma chave ainda está em execução | Espere e repita |
+| `409` `KUMI-0006` com `Retry-After`, em uma leitura com `min_version` | Espere esses segundos e leia de novo |
+| `409` `KUMI-0006` em uma transação | Pode ser disputa com outra transação ou `external_id` já usado. Repita poucas vezes. Se continuar, procure a transação pelo `external_id` |
+| `401` `KUMI-0002` | Peça outro token e repita uma vez. Se continuar, veja [quando o token é recusado](/integracao/kura/token-e-dpop#quando-o-token-é-recusado) |
+
+Limite o número de tentativas. Quando elas acabarem, deixe a operação pendente no seu banco e retome-a depois com a mesma chave.
+
+### Não repita: corrija
+
+| Resposta | O que significa |
+|---|---|
+| `400` `KUMI-0001` | Campo inválido. `errors[].field` diz qual |
+| `400` `KUMI-0007` | Falta o `Idempotency-Key` |
+| `401` `KUMI-0013` | A sua organização não está ativa |
+| `403` `KUMI-0004` | O token não tem o escopo da rota. Confira os escopos do app e os do pedido do token |
+| `403` `KUMI-0003` | A sua organização não contratou o produto |
+| `403` `KUMI-0017` | A licença da instalação venceu |
+| `409` `KUMI-0006` ao criar ledger, ativo, titular ou conta | Já existe. Se você repetiu uma chamada sem resposta, a primeira foi executada |
+| `422` `KUMI-0008` | A chave já foi usada com outro corpo |
+
+### Recusas de negócio ao lançar
+
+| Resposta | O que significa |
+|---|---|
+| `422` `KURA-0001` | Saldo insuficiente |
+| `422` `KURA-0002` e `KURA-0016` | Conta bloqueada e conta encerrada |
+| `422` `KURA-0004` | Débitos e créditos não fecham |
+| `422` `KURA-0008`, `KURA-0009` e `KURA-0014` | Conta, ativo ou ledger desconhecido |
+
+Os códigos de cada rota estão em [Erros do Kura](/services/kura/errors).

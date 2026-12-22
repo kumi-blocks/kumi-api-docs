@@ -9,6 +9,7 @@ A versão publicada do site sai da `main`. A `develop`, onde entram os contratos
 | Caminho | O que é | Quem escreve |
 |---|---|---|
 | `index.mdx`, `visao-geral/`, `implantacao/` | o que é a Kumi, os módulos, como eles se conectam e a implantação | à mão |
+| `integracao/<produto>/` | o guia de quem integra o próprio sistema com um produto, passo a passo | à mão |
 | `arquitetura/<área>/` | a arquitetura de cada serviço e das bibliotecas: visão geral, fluxos e conceitos, com diagramas Mermaid | à mão |
 | `docs.base.json` | o tema e toda a navegação escrita à mão | à mão |
 | `services/<serviço>/openapi.yaml`, `service.yaml`, `changelog.mdx` | o contrato publicado, de onde ele veio e o changelog | o workflow `openapi-publish` do serviço |

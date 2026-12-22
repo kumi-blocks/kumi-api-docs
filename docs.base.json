@@ -35,6 +35,22 @@
         ]
       },
       {
+        "tab": "Integração",
+        "groups": [
+          {
+            "group": "Integrar com o Kura",
+            "pages": [
+              "integracao/kura/comece-aqui",
+              "integracao/kura/token-e-dpop",
+              "integracao/kura/primeira-transacao",
+              "integracao/kura/repeticao-e-erros",
+              "integracao/kura/webhooks",
+              "integracao/kura/producao"
+            ]
+          }
+        ]
+      },
+      {
         "tab": "Arquitetura",
         "groups": [
           {

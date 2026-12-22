@@ -1,0 +1,246 @@
+---
+title: "Webhooks"
+description: "Ligar o Nagare, cadastrar o seu endpoint, conferir a assinatura de cada entrega e não processar o mesmo evento duas vezes."
+---
+
+O Nagare é a extensão da Kumi que avisa o seu sistema quando algo acontece no ledger. Cada evento chega como um `POST` assinado no seu endpoint.
+
+## 1. Ligar o Nagare
+
+Na nuvem da Kumi, as extensões começam desligadas.
+
+<Steps>
+  <Step title="Abra Extensions">
+    No menu do console, em **Organization**, abra **Extensions**.
+  </Step>
+  <Step title="Ligue o Nagare">
+    Clique em **Turn on Nagare** e informe o motivo. A ação pede um segundo fator feito nos últimos 10 minutos.
+  </Step>
+  <Step title="Espere 2 minutos">
+    A mudança vale 2 minutos depois. O que acontece com o Nagare desligado não é guardado nem enviado depois.
+  </Step>
+</Steps>
+
+Só uma pessoa liga uma extensão: um app não consegue. Se a Kumi roda na infraestrutura da sua empresa, não há o que ligar: o Nagare instalado já está ligado.
+
+## 2. Cadastrar o endpoint
+
+Em **Events and webhooks**, abra **Webhooks** e clique em **Add webhook**. Informe a URL e escolha os tipos de evento. O console mostra o **Signing secret** uma única vez: guarde-o no cofre de segredos do seu servidor.
+
+A URL precisa ser `https`, em um endereço público, na porta 443 ou de 1024 a 65535.
+
+| Tipo | Quando | `data` |
+|---|---|---|
+| `kura.transaction.created.v1` | Uma transação foi lançada | A transação |
+| `kura.transaction.reversed.v1` | Uma transação foi estornada | A transação original |
+| `kura.hold.created.v1` | Um hold reservou saldo | O hold |
+| `kura.hold.committed.v1` | Um hold virou transação | O hold |
+| `kura.hold.canceled.v1` | Um hold foi cancelado | O hold |
+| `kura.hold.expired.v1` | Um hold venceu | O hold |
+
+Criar ledgers, titulares e contas não gera webhook. O endpoint só recebe eventos posteriores ao cadastro.
+
+## 3. O que chega
+
+| Cabeçalho | Valor |
+|---|---|
+| `webhook-id` | O id do evento, igual em toda repetição |
+| `webhook-timestamp` | O instante da tentativa, em segundos |
+| `webhook-signature` | `v1,<assinatura em base64>`. Durante a troca do segredo vêm duas, separadas por espaço |
+
+O corpo é um CloudEvent, com o recurso em `data`:
+
+```json Corpo
+{
+  "specversion": "1.0",
+  "id": "0198a2c4-0000-7000-8000-00000000f001",
+  "source": "/kura",
+  "type": "kura.transaction.created.v1",
+  "subject": "0198a2c4-0000-7000-8000-00000000d001",
+  "time": "2026-12-22T13:00:05.000Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "id": "0198a2c4-0000-7000-8000-00000000d001",
+    "ledger_id": "0198a2c4-0000-7000-8000-00000000a001",
+    "type": "posting",
+    "external_id": "deposito-0001",
+    "description": "Depósito",
+    "entries": [
+      {
+        "id": "0198a2c4-0000-7000-8000-00000000e001",
+        "account_id": "0198a2c4-0000-7000-8000-00000000b001",
+        "direction": "debit",
+        "asset": "BRL",
+        "amount": "50000",
+        "balance_key": "default",
+        "kind": "principal",
+        "balance_before": "0",
+        "balance_after": "50000",
+        "version": 1
+      },
+      {
+        "id": "0198a2c4-0000-7000-8000-00000000e002",
+        "account_id": "0198a2c4-0000-7000-8000-00000000b002",
+        "direction": "credit",
+        "asset": "BRL",
+        "amount": "50000",
+        "balance_key": "default",
+        "kind": "principal",
+        "balance_before": "0",
+        "balance_after": "50000",
+        "version": 1
+      }
+    ],
+    "version": 1,
+    "created_at": "2026-12-22T13:00:05.000Z"
+  }
+}
+```
+
+## 4. Conferir a assinatura
+
+A assinatura é o HMAC-SHA256 de `<webhook-id>.<webhook-timestamp>.<corpo>`, no padrão [Standard Webhooks](https://www.standardwebhooks.com/). A chave são os bytes do segredo depois de `whsec_`, decodificados de base64.
+
+- Calcule sobre os bytes que chegaram, antes de interpretar o JSON.
+- Recuse um `webhook-timestamp` a mais de 5 minutos do seu relógio.
+- Aceite se uma das assinaturas `v1` bater, com comparação em tempo constante.
+
+Os exemplos usam só a biblioteca padrão. Defina `KUMI_WEBHOOK_SECRET` no ambiente e coloque o servidor atrás do seu HTTPS. Troque `saveEvent` pela gravação no seu banco.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```ts webhook.ts
+    import { createHmac, timingSafeEqual } from "node:crypto";
+    import { createServer, type IncomingHttpHeaders } from "node:http";
+
+    const secret = process.env.KUMI_WEBHOOK_SECRET!;
+
+    export function isSignatureValid(headers: IncomingHttpHeaders, body: Buffer): boolean {
+      const id = String(headers["webhook-id"] ?? "");
+      const timestamp = String(headers["webhook-timestamp"] ?? "");
+      const age = Math.abs(Date.now() / 1000 - Number(timestamp));
+      if (!id || !timestamp || !(age <= 300)) return false;
+
+      const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+      const expected = createHmac("sha256", key).update(`${id}.${timestamp}.`).update(body).digest();
+      return String(headers["webhook-signature"] ?? "")
+        .split(" ")
+        .filter((signature) => signature.startsWith("v1,"))
+        .map((signature) => Buffer.from(signature.slice(3), "base64"))
+        .some((signature) => signature.length === expected.length && timingSafeEqual(signature, expected));
+    }
+
+    createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      if (!isSignatureValid(request.headers, body)) {
+        response.writeHead(401).end();
+        return;
+      }
+      try {
+        await saveEvent(String(request.headers["webhook-id"]), JSON.parse(body.toString("utf8")));
+        response.writeHead(204).end();
+      } catch {
+        response.writeHead(500).end();
+      }
+    }).listen(8080);
+
+    async function saveEvent(webhookId: string, event: { type: string; data: unknown }): Promise<void> {
+      console.log(webhookId, event.type);
+    }
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go webhook/main.go
+    package main
+
+    import (
+    	"crypto/hmac"
+    	"crypto/sha256"
+    	"encoding/base64"
+    	"encoding/json"
+    	"io"
+    	"log"
+    	"net/http"
+    	"os"
+    	"strconv"
+    	"strings"
+    	"time"
+    )
+
+    type event struct {
+    	Type string          `json:"type"`
+    	Data json.RawMessage `json:"data"`
+    }
+
+    func isSignatureValid(secret string, header http.Header, body []byte) bool {
+    	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+    	if err != nil {
+    		return false
+    	}
+    	id, timestamp := header.Get("webhook-id"), header.Get("webhook-timestamp")
+    	seconds, err := strconv.ParseInt(timestamp, 10, 64)
+    	if err != nil || time.Since(time.Unix(seconds, 0)).Abs() > 5*time.Minute {
+    		return false
+    	}
+    	mac := hmac.New(sha256.New, key)
+    	mac.Write([]byte(id + "." + timestamp + "."))
+    	mac.Write(body)
+    	expected := mac.Sum(nil)
+    	for signature := range strings.FieldsSeq(header.Get("webhook-signature")) {
+    		value, ok := strings.CutPrefix(signature, "v1,")
+    		if !ok {
+    			continue
+    		}
+    		got, err := base64.StdEncoding.DecodeString(value)
+    		if err == nil && hmac.Equal(got, expected) {
+    			return true
+    		}
+    	}
+    	return false
+    }
+
+    func receive(w http.ResponseWriter, r *http.Request) {
+    	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+    	if err != nil || !isSignatureValid(os.Getenv("KUMI_WEBHOOK_SECRET"), r.Header, body) {
+    		w.WriteHeader(http.StatusUnauthorized)
+    		return
+    	}
+    	var e event
+    	if err := json.Unmarshal(body, &e); err != nil {
+    		w.WriteHeader(http.StatusBadRequest)
+    		return
+    	}
+    	if err := saveEvent(r.Header.Get("webhook-id"), e); err != nil {
+    		w.WriteHeader(http.StatusInternalServerError)
+    		return
+    	}
+    	w.WriteHeader(http.StatusNoContent)
+    }
+
+    func saveEvent(webhookID string, e event) error {
+    	log.Println(webhookID, e.Type)
+    	return nil
+    }
+
+    func main() {
+    	http.HandleFunc("POST /kumi", receive)
+    	log.Fatal(http.ListenAndServe(":8080", nil))
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## 5. Responder e processar
+
+- **Responda `2xx` em até 10 segundos.** Grave o evento, responda e processe depois. Um redirecionamento conta como falha.
+- **Descarte o que já chegou.** O mesmo evento pode chegar mais de uma vez. Grave o `webhook-id` com uma restrição de unicidade e ignore o repetido, também com `2xx`.
+- **Não conte com a ordem.** Compare a `version` do recurso em `data` com a que você já tem e fique com a maior.
+- **Não responda `410`**, a não ser que a URL tenha sido aposentada: ele desativa o webhook na hora.
+
+Uma entrega que falha é repetida em intervalos crescentes, de 30 segundos a 4 horas, por 72 horas. Depois disso ela fica como **Dead** na página do webhook, onde você pode reenviá-la. Um endpoint que só falha por 5 dias é desativado: corrija-o e clique em **Resume**. Os eventos do período ficam guardados por 30 dias em **Event stream**, e **Deliver again** envia cada um de novo.
+
+## Trocar o segredo
+
+Na página do webhook, use **Rotate secret**. O segredo novo aparece uma única vez, e o anterior continua assinando por 1 dia. Nesse período cada entrega leva as duas assinaturas, então você publica o segredo novo sem perder nenhuma.

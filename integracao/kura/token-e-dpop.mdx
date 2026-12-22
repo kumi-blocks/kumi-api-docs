@@ -1,0 +1,540 @@
+---
+title: "Token e DPoP"
+description: "Como o servidor pede um token de até 5 minutos, o prende a uma chave própria com DPoP e assina cada chamada, com exemplos em TypeScript e Go."
+---
+
+Toda chamada ao Kura leva um token de acesso. O seu servidor o pede com o client ID e o segredo do app, pelo fluxo `client_credentials` do OAuth 2.0.
+
+## Por que DPoP
+
+DPoP (RFC 9449) prende o token a um par de chaves que só o seu servidor tem: cada chamada leva uma assinatura nova, a prova, feita com a chave privada. Um token copiado não serve para quem não tem a chave.
+
+As rotas que movem dinheiro (transações, estornos e holds) só aceitam token com DPoP. Um token pedido com DPoP só é aceito com DPoP, em **qualquer** rota. Por isso, o caminho mais simples é um só: peça o token com DPoP e assine todas as chamadas, inclusive as de leitura.
+
+## O que vai na rede
+
+O pedido do token leva a prova no cabeçalho `DPoP`:
+
+```http
+POST /api/login/oauth/access_token HTTP/1.1
+Host: auth.kumi.dev
+Content-Type: application/x-www-form-urlencoded
+DPoP: <prova para o endpoint de token>
+
+grant_type=client_credentials&client_id=<client ID>&client_secret=<segredo>&scope=kura%3Aaccounts%3Awrite+kura%3Atransactions%3Awrite&resource=urn%3Akumi%3Akura
+```
+
+```json
+{
+  "access_token": "<token>",
+  "token_type": "DPoP",
+  "expires_in": 300,
+  "scope": "kura:accounts:write kura:transactions:write"
+}
+```
+
+| Campo | O que enviar |
+|---|---|
+| `scope` | Os escopos que o servidor usa, separados por espaço |
+| `resource` | `urn:kumi:kura`. O token sai só para o Kura |
+
+Um escopo que o app não tem não gera erro: ele fica fora do token. Compare o `scope` da resposta com o que você pediu, como fazem os exemplos.
+
+Depois, cada chamada leva o token com o esquema `DPoP`, não `Bearer`, e uma prova feita para ela:
+
+```http
+POST /kura/v1/transactions HTTP/1.1
+Host: api.kumi.dev
+Authorization: DPoP <token>
+DPoP: <prova para esta chamada>
+```
+
+## A prova
+
+A prova é um JWT assinado com ES256 (curva P-256).
+
+| Parte | Campo | Valor |
+|---|---|---|
+| Cabeçalho | `typ` | `dpop+jwt` |
+| Cabeçalho | `alg` | `ES256` |
+| Cabeçalho | `jwk` | A chave **pública**, em JWK |
+| Corpo | `htm` | O método da chamada, em maiúsculas |
+| Corpo | `htu` | A URL que você chama, sem query e sem fragmento |
+| Corpo | `iat` | O instante da assinatura, em segundos |
+| Corpo | `jti` | Um identificador único por prova, de até 256 caracteres |
+| Corpo | `ath` | SHA-256 do token, em base64url sem preenchimento. Não vai no pedido do token |
+
+Três regras evitam quase todos os erros:
+
+- **Uma prova por tentativa.** Uma prova repetida é recusada. Ao repetir uma chamada, assine outra.
+- **Relógio certo.** O Kura só aceita uma prova assinada há poucos segundos: no padrão, até 1 minuto de diferença. Mantenha o servidor sincronizado por NTP.
+- **A mesma chave do token.** A prova de cada chamada usa a chave da prova que pediu o token.
+
+A chave pode nascer com o processo e ficar só na memória: cada réplica do seu servidor gera a sua e pede o próprio token.
+
+## Quando renovar
+
+O token vale no máximo 5 minutos. `expires_in` diz quantos segundos ele tem. Guarde-o na memória, use-o em todas as chamadas e peça outro cerca de 1 minuto antes do fim. Não há refresh token neste fluxo: renovar é repetir o pedido.
+
+## O cliente completo
+
+O cliente abaixo pede e renova o token, assina cada tentativa e repete só o que é seguro repetir. As regras de repetição estão em [Repetição e erros](/integracao/kura/repeticao-e-erros).
+
+Defina `KUMI_CLIENT_ID` e `KUMI_CLIENT_SECRET` no ambiente do servidor.
+
+<Tabs>
+  <Tab title="TypeScript">
+    Precisa do Node.js 22.18 ou mais novo, que executa TypeScript direto, e da biblioteca [`jose`](https://github.com/panva/jose). O `package.json` precisa de `"type": "module"`.
+
+    ```sh
+    npm install jose
+    ```
+
+    ```ts kumi.ts
+    import { createHash, randomUUID } from "node:crypto";
+    import { exportJWK, generateKeyPair, SignJWT } from "jose";
+
+    const TOKEN_URL = "https://auth.kumi.dev/api/login/oauth/access_token";
+    const API_URL = "https://api.kumi.dev";
+    const MAX_ATTEMPTS = 5;
+
+    const SCOPES = [
+      "kura:ledgers:write",
+      "kura:assets:write",
+      "kura:holders:write",
+      "kura:accounts:read",
+      "kura:accounts:write",
+      "kura:transactions:read",
+      "kura:transactions:write",
+      "kura:balances:read",
+    ];
+
+    export class KumiError extends Error {
+      readonly status: number;
+      readonly code: string;
+      readonly body: unknown;
+
+      constructor(status: number, code: string, body: unknown) {
+        super(`A Kumi respondeu ${status} ${code}`);
+        this.status = status;
+        this.code = code;
+        this.body = body;
+      }
+    }
+
+    const { publicKey, privateKey } = await generateKeyPair("ES256");
+    const publicJwk = await exportJWK(publicKey);
+
+    async function signProof(method: string, url: URL, accessToken?: string): Promise<string> {
+      const claims: Record<string, string> = {
+        htm: method,
+        htu: url.origin + url.pathname,
+      };
+      if (accessToken) {
+        claims.ath = createHash("sha256").update(accessToken).digest("base64url");
+      }
+      return new SignJWT(claims)
+        .setProtectedHeader({ typ: "dpop+jwt", alg: "ES256", jwk: publicJwk })
+        .setIssuedAt()
+        .setJti(randomUUID())
+        .sign(privateKey);
+    }
+
+    interface Token {
+      value: string;
+      renewAt: number;
+    }
+
+    let current: Token | undefined;
+    let renewal: Promise<Token> | undefined;
+
+    async function requestToken(): Promise<Token> {
+      const response = await fetch(TOKEN_URL, {
+        method: "POST",
+        headers: { DPoP: await signProof("POST", new URL(TOKEN_URL)) },
+        body: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: process.env.KUMI_CLIENT_ID!,
+          client_secret: process.env.KUMI_CLIENT_SECRET!,
+          scope: SCOPES.join(" "),
+          resource: "urn:kumi:kura",
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.access_token) {
+        throw new KumiError(response.status, body.error ?? "token_unavailable", body);
+      }
+      const granted = String(body.scope).split(" ");
+      const missing = SCOPES.filter((scope) => !granted.includes(scope));
+      if (missing.length > 0) {
+        throw new Error(`O app não tem os escopos: ${missing.join(", ")}`);
+      }
+      return { value: body.access_token, renewAt: Date.now() + (body.expires_in - 60) * 1000 };
+    }
+
+    async function readToken(): Promise<string> {
+      if (current && Date.now() < current.renewAt) return current.value;
+      renewal ??= requestToken().finally(() => {
+        renewal = undefined;
+      });
+      current = await renewal;
+      return current.value;
+    }
+
+    export interface CallOptions {
+      body?: unknown;
+      query?: Record<string, string>;
+      idempotencyKey?: string;
+    }
+
+    export async function callKura<T>(method: string, path: string, options: CallOptions = {}): Promise<T> {
+      const url = new URL(path, API_URL);
+      url.search = new URLSearchParams(options.query).toString();
+      let tokenRefused = false;
+
+      for (let attempt = 1; ; attempt++) {
+        const last = attempt === MAX_ATTEMPTS;
+        const token = await readToken();
+        const headers: Record<string, string> = {
+          Authorization: `DPoP ${token}`,
+          DPoP: await signProof(method, url, token),
+        };
+        if (options.body !== undefined) headers["Content-Type"] = "application/json";
+        if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
+
+        let response: Response;
+        let text: string;
+        try {
+          response = await fetch(url, {
+            method,
+            headers,
+            body: options.body === undefined ? undefined : JSON.stringify(options.body),
+            signal: AbortSignal.timeout(15_000),
+          });
+          text = await response.text();
+        } catch (error) {
+          if (last) throw error;
+          await wait(attempt);
+          continue;
+        }
+        if (response.ok) return JSON.parse(text) as T;
+
+        const error = new KumiError(response.status, readCode(text), text);
+        if (error.code === "KUMI-0002" && !tokenRefused && !last) {
+          tokenRefused = true;
+          if (current?.value === token) current = undefined;
+          continue;
+        }
+        const retryAfter = response.headers.get("Retry-After");
+        if (last || !isRetryable(error, retryAfter, options.idempotencyKey)) throw error;
+        await wait(attempt, retryAfter);
+      }
+    }
+
+    function isRetryable(error: KumiError, retryAfter: string | null, idempotencyKey?: string): boolean {
+      if (error.status === 429 || error.status >= 500) return true;
+      if (error.code === "KUMI-0009") return true;
+      return error.code === "KUMI-0006" && (retryAfter !== null || idempotencyKey !== undefined);
+    }
+
+    function readCode(text: string): string {
+      try {
+        return JSON.parse(text).code ?? "unknown";
+      } catch {
+        return "unknown";
+      }
+    }
+
+    function wait(attempt: number, retryAfter?: string | null): Promise<void> {
+      const seconds = Number(retryAfter) || Math.random() * 2 ** attempt;
+      return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    }
+    ```
+  </Tab>
+  <Tab title="Go">
+    Precisa do Go 1.25 ou mais novo e da biblioteca [`go-jose`](https://github.com/go-jose/go-jose). O exemplo usa o módulo `example.com/integracao`.
+
+    ```sh
+    go get github.com/go-jose/go-jose/v4
+    ```
+
+    ```go kumi/kumi.go
+    package kumi
+
+    import (
+    	"bytes"
+    	"context"
+    	"crypto/ecdsa"
+    	"crypto/elliptic"
+    	"crypto/rand"
+    	"crypto/sha256"
+    	"encoding/base64"
+    	"encoding/json"
+    	"fmt"
+    	"io"
+    	mathrand "math/rand/v2"
+    	"net/http"
+    	"net/url"
+    	"slices"
+    	"strconv"
+    	"strings"
+    	"sync"
+    	"time"
+
+    	"github.com/go-jose/go-jose/v4"
+    	"github.com/go-jose/go-jose/v4/jwt"
+    )
+
+    const (
+    	tokenURL    = "https://auth.kumi.dev/api/login/oauth/access_token"
+    	apiURL      = "https://api.kumi.dev"
+    	maxAttempts = 5
+    )
+
+    var scopes = []string{
+    	"kura:ledgers:write",
+    	"kura:assets:write",
+    	"kura:holders:write",
+    	"kura:accounts:read",
+    	"kura:accounts:write",
+    	"kura:transactions:read",
+    	"kura:transactions:write",
+    	"kura:balances:read",
+    }
+
+    type Error struct {
+    	Status int
+    	Code   string
+    	Body   string
+    }
+
+    func (e *Error) Error() string {
+    	return fmt.Sprintf("a Kumi respondeu %d %s", e.Status, e.Code)
+    }
+
+    type Client struct {
+    	clientID     string
+    	clientSecret string
+    	http         *http.Client
+    	signer       jose.Signer
+
+    	mu      sync.Mutex
+    	token   string
+    	renewAt time.Time
+    }
+
+    func NewClient(clientID, clientSecret string) (*Client, error) {
+    	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+    	if err != nil {
+    		return nil, err
+    	}
+    	signer, err := jose.NewSigner(
+    		jose.SigningKey{Algorithm: jose.ES256, Key: key},
+    		(&jose.SignerOptions{EmbedJWK: true}).WithType("dpop+jwt"),
+    	)
+    	if err != nil {
+    		return nil, err
+    	}
+    	return &Client{
+    		clientID:     clientID,
+    		clientSecret: clientSecret,
+    		http:         &http.Client{Timeout: 15 * time.Second},
+    		signer:       signer,
+    	}, nil
+    }
+
+    func (c *Client) signProof(method string, target *url.URL, accessToken string) (string, error) {
+    	claims := map[string]any{
+    		"htm": method,
+    		"htu": target.Scheme + "://" + target.Host + target.EscapedPath(),
+    		"iat": time.Now().Unix(),
+    		"jti": rand.Text(),
+    	}
+    	if accessToken != "" {
+    		hash := sha256.Sum256([]byte(accessToken))
+    		claims["ath"] = base64.RawURLEncoding.EncodeToString(hash[:])
+    	}
+    	return jwt.Signed(c.signer).Claims(claims).Serialize()
+    }
+
+    func (c *Client) readToken(ctx context.Context) (string, error) {
+    	c.mu.Lock()
+    	defer c.mu.Unlock()
+    	if c.token != "" && time.Now().Before(c.renewAt) {
+    		return c.token, nil
+    	}
+    	form := url.Values{
+    		"grant_type":    {"client_credentials"},
+    		"client_id":     {c.clientID},
+    		"client_secret": {c.clientSecret},
+    		"scope":         {strings.Join(scopes, " ")},
+    		"resource":      {"urn:kumi:kura"},
+    	}
+    	request, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+    	if err != nil {
+    		return "", err
+    	}
+    	proof, err := c.signProof(http.MethodPost, request.URL, "")
+    	if err != nil {
+    		return "", err
+    	}
+    	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+    	request.Header.Set("DPoP", proof)
+    	response, err := c.http.Do(request)
+    	if err != nil {
+    		return "", err
+    	}
+    	defer response.Body.Close()
+    	raw, err := io.ReadAll(response.Body)
+    	if err != nil {
+    		return "", err
+    	}
+    	var answer struct {
+    		AccessToken string `json:"access_token"`
+    		ExpiresIn   int    `json:"expires_in"`
+    		Scope       string `json:"scope"`
+    		Error       string `json:"error"`
+    	}
+    	if err := json.Unmarshal(raw, &answer); err != nil || response.StatusCode != http.StatusOK || answer.AccessToken == "" {
+    		return "", &Error{Status: response.StatusCode, Code: answer.Error, Body: string(raw)}
+    	}
+    	granted := strings.Fields(answer.Scope)
+    	for _, scope := range scopes {
+    		if !slices.Contains(granted, scope) {
+    			return "", fmt.Errorf("o app não tem o escopo %s", scope)
+    		}
+    	}
+    	c.token = answer.AccessToken
+    	c.renewAt = time.Now().Add(time.Duration(answer.ExpiresIn-60) * time.Second)
+    	return c.token, nil
+    }
+
+    func (c *Client) dropToken(token string) {
+    	c.mu.Lock()
+    	defer c.mu.Unlock()
+    	if c.token == token {
+    		c.token = ""
+    	}
+    }
+
+    func (c *Client) Call(ctx context.Context, method, path, idempotencyKey string, body, answer any) error {
+    	var payload []byte
+    	if body != nil {
+    		var err error
+    		if payload, err = json.Marshal(body); err != nil {
+    			return err
+    		}
+    	}
+    	tokenRefused := false
+    	for attempt := 1; ; attempt++ {
+    		last := attempt == maxAttempts
+    		token, err := c.readToken(ctx)
+    		if err != nil {
+    			return err
+    		}
+    		status, header, raw, err := c.send(ctx, method, path, idempotencyKey, token, payload)
+    		if err != nil {
+    			if last || ctx.Err() != nil {
+    				return err
+    			}
+    			if err := wait(ctx, attempt, ""); err != nil {
+    				return err
+    			}
+    			continue
+    		}
+    		if status < 300 {
+    			if answer == nil {
+    				return nil
+    			}
+    			return json.Unmarshal(raw, answer)
+    		}
+    		var problem struct {
+    			Code string `json:"code"`
+    		}
+    		_ = json.Unmarshal(raw, &problem)
+    		if problem.Code == "KUMI-0002" && !tokenRefused && !last {
+    			tokenRefused = true
+    			c.dropToken(token)
+    			continue
+    		}
+    		retryAfter := header.Get("Retry-After")
+    		if last || !isRetryable(status, problem.Code, retryAfter, idempotencyKey) {
+    			return &Error{Status: status, Code: problem.Code, Body: string(raw)}
+    		}
+    		if err := wait(ctx, attempt, retryAfter); err != nil {
+    			return err
+    		}
+    	}
+    }
+
+    func (c *Client) send(ctx context.Context, method, path, idempotencyKey, token string, payload []byte) (int, http.Header, []byte, error) {
+    	request, err := http.NewRequestWithContext(ctx, method, apiURL+path, bytes.NewReader(payload))
+    	if err != nil {
+    		return 0, nil, nil, err
+    	}
+    	proof, err := c.signProof(method, request.URL, token)
+    	if err != nil {
+    		return 0, nil, nil, err
+    	}
+    	request.Header.Set("Authorization", "DPoP "+token)
+    	request.Header.Set("DPoP", proof)
+    	if len(payload) > 0 {
+    		request.Header.Set("Content-Type", "application/json")
+    	}
+    	if idempotencyKey != "" {
+    		request.Header.Set("Idempotency-Key", idempotencyKey)
+    	}
+    	response, err := c.http.Do(request)
+    	if err != nil {
+    		return 0, nil, nil, err
+    	}
+    	defer response.Body.Close()
+    	raw, err := io.ReadAll(response.Body)
+    	return response.StatusCode, response.Header, raw, err
+    }
+
+    func isRetryable(status int, code, retryAfter, idempotencyKey string) bool {
+    	if status == http.StatusTooManyRequests || status >= 500 || code == "KUMI-0009" {
+    		return true
+    	}
+    	return code == "KUMI-0006" && (retryAfter != "" || idempotencyKey != "")
+    }
+
+    func wait(ctx context.Context, attempt int, retryAfter string) error {
+    	delay := time.Duration(mathrand.Float64() * float64(time.Second) * float64(int(1)<<attempt))
+    	if seconds, err := strconv.Atoi(retryAfter); err == nil {
+    		delay = time.Duration(seconds) * time.Second
+    	}
+    	select {
+    	case <-ctx.Done():
+    		return ctx.Err()
+    	case <-time.After(delay):
+    		return nil
+    	}
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Quando o token é recusado
+
+O endpoint de token responde no formato do OAuth: `error` e `error_description`.
+
+| `error` | Status | O que fazer |
+|---|---|---|
+| `invalid_client` | 401 | Confira o client ID e o segredo, e se o app ainda existe |
+| `invalid_dpop_proof` | 400 | Confira `htu`, `htm`, a chave e o relógio |
+| `invalid_request` | 400 | Você pediu um escopo que move dinheiro sem enviar a prova |
+| `invalid_target` | 400 | O `resource` está errado, ou o app não tem nenhum dos escopos pedidos |
+| `unauthorized_client` | 400 | O IP do servidor não está na lista de IPs da API da sua organização |
+
+Só considere o pedido bem-sucedido se a resposta trouxer `access_token`.
+
+Quando é o Kura que recusa, a resposta é `401` `KUMI-0002` e o cabeçalho `WWW-Authenticate` diz por quê:
+
+| `WWW-Authenticate` | Causa comum |
+|---|---|
+| `DPoP error="invalid_dpop_proof"` | A prova é de outra URL, método ou chave, é antiga ou já foi usada |
+| `DPoP error="invalid_token"` | O token com DPoP foi enviado como `Bearer`, ou a rota move dinheiro e o token não tem DPoP |
+| `Bearer error="invalid_token"` | O token venceu, foi revogado ou não é para o Kura |
