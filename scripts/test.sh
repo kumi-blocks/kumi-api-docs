@@ -61,6 +61,18 @@ expect "erros is listed once, where the base puts it" test "$(jq '[.. | .pages? 
 expect "errors page lists the codes of each route" grep -q '| `POST /v1/transfers` | `EXEMPLO-0001`, `EXEMPLO-0002`, `KUMI-0001`' "$docs/services/exemplo/errors.mdx"
 expect "catalog page lists every code" grep -q '| `EXEMPLO-0001` | 422 | Insufficient funds | exemplo |' "$docs/erros.mdx"
 
+expect "access page says when no contract declares callers" grep -q '^Nenhum contrato publicado diz ainda' "$docs/acessos.mdx"
+cp "$docs/services/exemplo/openapi.yaml" "$work/without-callers.yaml"
+yq -i '.["x-kumi-scopes"] = {"module": "exemplo", "scopes": [
+  {"name": "exemplo:accounts:read", "description": "Read accounts", "label": {"en": "Accounts", "pt": "Contas"}, "callers": ["person", "app"], "tenant": "own"},
+  {"name": "exemplo:tenants:apply", "description": "Apply {a} tenant", "label": {"en": "Tenants", "pt": "Tenants"}, "callers": ["service:kanri"], "tenant": "customers"}]}' "$docs/services/exemplo/openapi.yaml"
+nav
+expect "access page lists who calls each scope" grep -q '^| `exemplo:accounts:read` | Contas | Pessoa, App | O próprio | Não |$' "$docs/acessos.mdx"
+expect "access page lists what Kumi does in a customer tenant" grep -q '^| Apply &#123;a&#125; tenant | Serviço Kanri | `exemplo:tenants:apply` |$' "$docs/acessos.mdx"
+expect "access page lists which service calls which" grep -q '^| Kanri | Exemplo (exemplo) | `exemplo:tenants:apply` |$' "$docs/acessos.mdx"
+cp "$work/without-callers.yaml" "$docs/services/exemplo/openapi.yaml"
+nav
+
 jq 'del(.navigation.tabs[0].groups[] | select(.pages | index("erros")))' "$root/docs.base.json" >"$docs/docs.base.json"
 check "base without erros fails" "erros exactly once" env CHECK=1 "$docs/scripts/build-nav.sh"
 cp "$root/docs.base.json" "$docs/docs.base.json"

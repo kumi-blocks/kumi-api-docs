@@ -13,13 +13,14 @@ A versão publicada do site sai da `main`. A `develop`, onde entram os contratos
 | `arquitetura/<área>/` | a arquitetura de cada serviço e das bibliotecas: visão geral, fluxos e conceitos, com diagramas Mermaid | à mão |
 | `docs.base.json` | o tema e toda a navegação escrita à mão | à mão |
 | `services/<serviço>/openapi.yaml`, `service.yaml`, `changelog.mdx` | o contrato publicado, de onde ele veio e o changelog | o workflow `openapi-publish` do serviço |
-| `docs.json`, `erros.mdx`, `services/<serviço>/errors.mdx` | a navegação completa, o catálogo de erros e os erros por rota | `scripts/build-nav.sh` |
+| `scripts/kumi-access.json` | em linguagem comum, o que cada escopo `customers` faz no tenant de um cliente. Sem a frase, a página usa a descrição do contrato | à mão |
+| `docs.json`, `erros.mdx`, `acessos.mdx`, `services/<serviço>/errors.mdx` | a navegação completa, o catálogo de erros, quem pode chamar cada escopo ([ADR 42](https://github.com/kumi-blocks/architecture/blob/develop/adr/42-padrao-unico-de-acesso.md)) e os erros por rota | `scripts/build-nav.sh` |
 
-Nunca edite à mão o que o workflow ou o `build-nav.sh` geram: o CI reprova um `docs.json` ou uma página de erros diferente do que o script gera.
+Nunca edite à mão o que o workflow ou o `build-nav.sh` geram: o CI reprova um `docs.json`, uma página de erros ou a de acessos diferente do que o script gera.
 
 ## Como o contrato de um serviço chega aqui
 
-Cada serviço com API pública chama o workflow `openapi-publish` do [`kumi-blocks/tools`](https://github.com/kumi-blocks/tools). Em todo PR do serviço para a `develop`, ele exporta o OpenAPI que o binário serve e confere drift, lint e quebra de compatibilidade contra o contrato publicado aqui. Quando um merge na `develop` do serviço muda o contrato, o workflow abre, ou atualiza, o PR `openapi/<serviço>` deste repositório, com o contrato, uma entrada no changelog e a navegação regenerada. O PR entra quando o CI daqui fica verde ([ADR 38](https://github.com/kumi-blocks/architecture/blob/develop/adr/38-documentacao-publicada-a-partir-da-develop.md)).
+Cada serviço com API pública chama o workflow `openapi-publish` do [`kumi-blocks/tools`](https://github.com/kumi-blocks/tools). Em todo PR do serviço para a `develop`, ele exporta o OpenAPI que o binário serve e confere drift, lint e quebra de compatibilidade contra o contrato publicado aqui. Quando um merge na `develop` do serviço muda o contrato, o workflow abre, ou atualiza, o PR `openapi/<serviço>` deste repositório, com o contrato, uma entrada no changelog e a navegação regenerada. Se alguém ganha acesso a uma rota, o PR leva a etiqueta `access-widened`, e o status `access-review` espera a aprovação do dono do acesso no último commit: quem a variável `ACCESS_OWNERS` do repositório lista ou, sem ela, quem pode escrever aqui. O PR entra quando o CI daqui fica verde ([ADR 38](https://github.com/kumi-blocks/architecture/blob/develop/adr/38-documentacao-publicada-a-partir-da-develop.md)).
 
 Cada serviço ganha uma aba com a referência (uma página por operação, gerada pelo Mintlify a partir do `openapi.yaml`), o changelog e os erros por rota. O Mado, o console, não publica contrato: a API dele é o backend privado do console.
 
@@ -27,7 +28,7 @@ Cada serviço ganha uma aba com a referência (uma página por operação, gerad
 
 `scripts/check.sh`:
 
-- o `docs.json` e as páginas de erro são o que o `build-nav.sh` gera;
+- o `docs.json`, a página de acessos e as de erro são o que o `build-nav.sh` gera;
 - todo serviço tem `openapi.yaml`, `service.yaml` e `changelog.mdx`;
 - o `openapi.yaml` passa no vacuum com as regras do `kumi-apitools`;
 - cada rota começa com o prefixo do serviço na borda uma vez só. Um serviço com prefixo `/` é dono da raiz do próprio host (o Kagi, em `auth.kumi.dev`): o servidor não tem caminho, e nenhum outro serviço divide o host com ele;
@@ -41,7 +42,7 @@ Depois, `scripts/test.sh` testa os dois scripts, e o `mint validate` e o `mint b
 Precisa de `yq`, `jq`, `shellcheck` e do Node da versão em `.node-version`. O `make` usa o `kumi-apitools` de um checkout do `tools` ao lado deste repositório.
 
 ```sh
-make nav            # regenera docs.json e as páginas de erro
+make nav            # regenera docs.json e as páginas de acessos e de erro
 make check test     # o que o CI confere
 make mint-validate  # mint validate e mint broken-links
 make dev            # o site em http://localhost:3000

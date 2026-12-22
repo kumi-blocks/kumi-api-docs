@@ -1,0 +1,40 @@
+name: access-review
+
+# A pull request with the label access-widened, which openapi-publish puts when somebody gains access to a route
+# (ADR 42, section 6), waits for the approval of the owner of the access on its last commit. The answer is the commit
+# status access-review. The owner is whoever the repository variable ACCESS_OWNERS lists, separated by spaces, or,
+# without it, anyone who can write to this repository, other than the author of the pull request.
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: access-review-${{ github.event.pull_request.number }}
+
+jobs:
+  review:
+    if: github.event.pull_request.base.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: scripts/access-review.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          ACCESS_OWNERS: ${{ vars.ACCESS_OWNERS }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -1,0 +1,91 @@
+---
+title: "Quem pode chamar o quê"
+description: "Cada escopo da Kumi, quem pode chamar, em qual tenant, o que a Kumi faz no tenant de um cliente e qual serviço chama qual."
+---
+
+Um pedido às APIs da Kumi leva um token, e o token diz três coisas: de qual organização (o tenant) ele é, quem está chamando e quais escopos ele tem. O serviço só atende quando as três servem à rota. Esta página sai dos mesmos contratos que os serviços usam para decidir.
+
+- **Pessoa**: alguém da organização, que entrou no console.
+- **App**: um sistema da organização, com `client_id` e segredo próprios.
+- **Operador da Kumi**: alguém da Kumi que opera a plataforma. No tenant da própria Kumi, ele também conta como pessoa.
+- **Serviço**: um serviço da Kumi, com a chave dele.
+
+Em **segundo fator**, `Sim` pede a uma pessoa o segundo fator no login, a menos que a organização o tenha dispensado. `Recente` pede sempre, feito há até 10 minutos. Com DPoP, o token só vale junto com a chave de quem o pediu, seja pessoa ou app.
+
+## Escopo por escopo
+
+### Identidade
+
+| Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
+|---|---|---|---|---|
+| `kagi:users:read` | Pessoas | Pessoa, App | O próprio | Não |
+| `kagi:users:write` | Pessoas | Pessoa, App | O próprio | Sim |
+| `kagi:users:status` | Pessoas | Pessoa, App | O próprio | Não |
+| `kagi:users:mfa` | Pessoas | Pessoa | O próprio | Recente |
+| `kagi:profiles:read` | Perfis | Pessoa, App | O próprio | Não |
+| `kagi:profiles:write` | Perfis | Pessoa, App | O próprio | Sim |
+| `kagi:apps:read` | Apps | Pessoa, App | O próprio | Não |
+| `kagi:apps:write` | Apps | Pessoa, App | O próprio | Sim |
+| `kagi:idps:read` | Login único | Pessoa, App | O próprio | Não |
+| `kagi:idps:write` | Login único | Pessoa | O próprio | Recente |
+| `kagi:policies:read` | Segurança | Pessoa, App | O próprio | Não |
+| `kagi:policies:write` | Segurança | Pessoa, App | O próprio | Sim |
+| `kagi:allowlist:read` | IPs permitidos | Pessoa, App | O próprio | Não |
+| `kagi:allowlist:write` | IPs permitidos | Pessoa, App | O próprio | Sim |
+| `kagi:messaging:read` | E-mail e SMS | Pessoa, App | O próprio | Não |
+| `kagi:messaging:write` | E-mail e SMS | Pessoa | O próprio | Recente |
+| `kagi:branding:write` | Marca | Pessoa, App | O próprio | Sim |
+| `kagi:audit:read` | Trilha de auditoria | Pessoa, App | O próprio | Não |
+| `kagi:tenants:apply` | Tenants | Serviço Kanri | O de um cliente | Não |
+| `kagi:tenants:invite` | Tenants | Operador da Kumi | O de um cliente | Recente |
+| `kagi:domains:release` | Tenants | Operador da Kumi | O de um cliente | Recente |
+| `kagi:keys:read` | Chaves de assinatura | Operador da Kumi | A instalação | Não |
+| `kagi:keys:write` | Chaves de assinatura | Operador da Kumi | A instalação | Sim |
+
+### Tenants
+
+| Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
+|---|---|---|---|---|
+| `kanri:tenant:read` | Início | Pessoa, App | O próprio | Não |
+| `kanri:tenants:read` | Tenants | Operador da Kumi | O de um cliente | Não |
+| `kanri:tenants:write` | Tenants | Operador da Kumi | O de um cliente | Recente |
+| `kanri:tenants:lifecycle` | Tenants | Operador da Kumi | O de um cliente | Recente |
+| `kanri:registry:write` | Registro | Operador da Kumi | A instalação | Não |
+| `kanri:extensions:write` | Extensões | Pessoa | O próprio | Recente |
+| `kanri:plans:read` | Planos | Operador da Kumi | A instalação | Não |
+| `kanri:plans:write` | Planos | Operador da Kumi | A instalação | Recente |
+| `kanri:licenses:read` | Licenças | Operador da Kumi | O de um cliente | Não |
+| `kanri:licenses:issue` | Licenças | Operador da Kumi | O de um cliente | Recente |
+| `kanri:tenant_licenses:read` | Licenças | Pessoa, App | O próprio | Não |
+
+<Note>
+O contrato publicado ainda não diz quem chama cada escopo em: Auditoria, Ledger, Webhooks.
+</Note>
+
+## O que a Kumi faz no tenant de um cliente
+
+Nos contratos acima, estes são os únicos escopos que alcançam o tenant de outra organização. Nenhum app e nenhuma pessoa de um cliente pode ter um deles, e nenhum existe numa instalação própria (BYOC).
+
+| O quê | Quem | Escopo |
+|---|---|---|
+| Mantém o login da sua organização igual ao contrato: abre, suspende ou encerra | Serviço Kanri | `kagi:tenants:apply` |
+| Convida o primeiro administrador por email e acompanha o convite. Só a pessoa convidada recebe o link | Operador da Kumi | `kagi:tenants:invite` |
+| Libera um domínio de email que a organização verificou, quando há disputa sobre de quem ele é | Operador da Kumi | `kagi:domains:release` |
+| Lê o cadastro da organização: nome, contrato, plano, produtos e estado | Operador da Kumi | `kanri:tenants:read` |
+| Cria a organização e muda o contrato dela | Operador da Kumi | `kanri:tenants:write` |
+| Suspende, reativa ou encerra a organização. O encerramento pede dois operadores | Operador da Kumi | `kanri:tenants:lifecycle` |
+| Lê e baixa as licenças da organização | Operador da Kumi | `kanri:licenses:read` |
+| Registra e cancela licenças da organização | Operador da Kumi | `kanri:licenses:issue` |
+
+O que um operador muda fica gravado na trilha da Kumi e na do cliente, mesmo com o Kiroku desligado. No console, a página **Kumi's access** mostra esta lista e o que já foi feito.
+
+## Qual serviço chama qual
+
+Um serviço chama a API de outro com a identidade e a chave dele, e só nos escopos abaixo.
+
+| Quem chama | Quem responde | Para quê |
+|---|---|---|
+| Kanri | Kagi (Identidade) | `kagi:tenants:apply` |
+| Mado (console) | Kagi (Identidade) | O login: a pessoa ainda não tem token, e o console prova quem ele é com a própria chave |
+
+Depois do login, o console chama os serviços com o token da pessoa, e vale o que ela pode chamar.

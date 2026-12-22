@@ -18,6 +18,8 @@ A área vem do `tid` da sessão, nunca de uma escolha da pessoa. No login, se o 
 | `products` e `extensions` no `/bff/me` | as duas listas | listas vazias |
 | Contrato lido | o do próprio tenant (Kanri ou arquivo) | não é lido |
 
+O proxy segue os `callers` do contrato ([ADR 42](https://github.com/kumi-blocks/architecture/blob/develop/adr/42-padrao-unico-de-acesso.md)): a área `tenant` só encaminha operações que aceitam uma pessoa, e a área `platform`, as que aceitam uma pessoa ou um operador. Uma operação de outro chamador, como a de um serviço, responde `404` com `MADO-0004`.
+
 O operador da Kumi nunca chega a dado de cliente pelo console. Isso é imposto no BFF (`domain.IsReachable`): uma chamada da área `platform` a Kura ou Nagare responde `404` com `MADO-0004`, mesmo que o produto também recusasse o token. O Kiroku entra na área `platform` só para a trilha dos atos da própria Kumi. Não há personificação.
 
 ## O que o menu mostra
@@ -38,7 +40,7 @@ flowchart LR
 
 1. **Serviços visíveis** (`domain.ListVisibleServices`). Na área `tenant`: Kagi e Kanri sempre, mais cada produto contratado e instalado e cada extensão instalada. Uma extensão desligada continua aqui, para a tela dizer que está desligada e a trilha seguir legível. Na área `platform`: Kagi, Kanri e Kiroku.
 2. **Token por serviço.** Para cada serviço visível, o Mado obtém o token do produto (ou usa o guardado) e lê os escopos dele.
-3. **Operações.** Uma operação do catálogo entra em `operations` quando não exige escopo ou quando o escopo dela está no token daquele serviço.
+3. **Operações.** Uma operação do catálogo entra em `operations` quando aceita o tipo de chamador da sessão e não exige escopo, ou o escopo dela está no token daquele serviço.
 
 Se o contrato não puder ser lido, a resposta traz `contract_unavailable: true` e o menu fica só com Kagi e Kanri (a organização), em vez de trancar a pessoa fora. Se o Mado não conseguir o token de um produto, as operações com escopo desse produto não entram em `operations` e o erro vai para o log. Sessão encerrada ou endereço recusado pela lista de IPs interrompem a resposta (`MADO-0002` ou `MADO-0017`).
 
@@ -67,8 +69,8 @@ O menu fica em `web/src/lib/nav.ts`. Um item aparece quando a sessão pode chama
 | Eventos | webhooks e stream (`nagare.listSubscriptions`, `nagare.listEvents`). Somem com o Nagare desligado |
 | Auditoria | trilha (`kiroku.listEntries`), que continua com a marca **Off** quando o Kiroku está desligado; mudanças de acesso, a trilha do Kagi (`kagi.listAudit`, só na área `platform`) |
 | Acesso | equipe, profiles, apps (`kagi.listUsers`, `kagi.listProfiles`, `kagi.listApps`) |
-| Organização | extensões (`kanri.getOwnTenant`, ou a instalação do cliente), só na área `tenant`; licenças (`kanri.listOwnLicenses`, conta `byoc` no console da Kumi); licença (`kura.getLicense`, console da instalação) |
-| Operação | tenants, planos, pessoas de clientes, licenças, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listInvitations`, `kanri.listLicenses`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
+| Organização | extensões (`kanri.getOwnTenant`, ou a instalação do cliente), só na área `tenant`; o que a Kumi pode fazer aqui (`kanri.getOwnTenant`), no console da Kumi; licenças (`kanri.listOwnLicenses`, conta `byoc` no console da Kumi); licença (`kura.getLicense`, console da instalação) |
+| Operação | tenants, planos, pessoas de clientes, operadores e quem pode chamar o quê, licenças, registro e chaves de assinatura (`kanri.listTenants`, `kanri.listPlans`, `kagi.listInvitations`, `kagi.listOperators`, `kanri.listLicenses`, `kanri.republishRegistry`, `kagi.listSigningKeys`) |
 
 O que se configura uma vez e muda pouco fica no diálogo de Configurações (`?settings=<seção>` abre em qualquer página):
 
@@ -124,7 +126,12 @@ Nos dois consoles, a visão geral do cliente avisa quando a licença está para 
 
 O escopo é a permissão de uma operação, no formato `<módulo>:<recurso>:<ação>`. Quem os define é o produto, no `x-kumi-scopes` do próprio OpenAPI, e o Kagi serve o catálogo em `GET /v1/scopes`. O Mado usa os escopos de três jeitos.
 
-**O catálogo de operações.** Na subida, o Mado lê cada contrato em `contracts/` e liga cada operação ao escopo que ela exige e às marcas dele. Fica de fora a operação pública, a que aceita mais de um escopo e a que pede outro tipo de credencial que não o token da pessoa. `GET /bff/catalog` devolve, para a área da sessão, cada operação com o escopo, `step_up` e `fresh_mfa`. A SPA usa isso no aviso de segundo fator e na prévia do editor de profiles.
+**O catálogo de operações.** Na subida, o Mado lê cada contrato em `contracts/` e liga cada operação ao escopo que ela exige e às marcas dele. Fica de fora a operação pública, a que aceita mais de um escopo e a que pede outro tipo de credencial que não o token da pessoa. Um escopo sem `callers` faz a partida falhar. `GET /bff/catalog` devolve, para a área da sessão, cada operação com o escopo, `step_up` e `fresh_mfa`, e cada escopo com quem pode chamar e em qual tenant. A SPA usa isso no aviso de segundo fator, na prévia do editor de profiles e em duas páginas:
+
+- **Operação > Who may call** (`/ops/access`), para o operador: serviço, escopo, chamador, tenant e o que o escopo pede.
+- **Organização > Kumi's access** (`/org/kumi-access`), para o cliente: em linguagem comum, tudo o que a Kumi pode fazer na organização dele, e o que os operadores já fizeram, lido da trilha do próprio cliente. Não existe no console da instalação do cliente, onde esses escopos não existem.
+
+O editor de apps só oferece os escopos que aceitam um app.
 
 **O segundo fator.** Antes de enviar, o BFF só barra dinheiro (marca `money`): sem `mfa` no `amr` e com o segundo fator exigido pelo tenant, a chamada nem sai, com `MADO-0001`. As marcas `step_up` e `fresh_mfa` quem impõe é a API de cada serviço. A tela só avisa antes. O fluxo está em [login no console](/arquitetura/mado/fluxos/login-no-console).
 

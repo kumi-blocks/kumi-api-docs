@@ -47,7 +47,7 @@ Cada escopo do Kagi declara, no `scopes.yaml` e no bloco `x-kumi-scopes` do cont
 | `callers` | `person`, `app`, `operator` (uma pessoa do tenant da plataforma), `service:<nome>` | A `kumi-auth` compara com a claim [`kumi_caller`](/arquitetura/kagi/conceitos/tokens) do token e recusa os outros com 403 (`KUMI-0004`). O Kagi também não concede o escopo a quem não pode usá-lo (`KAGI-0050`), e deixa de fora do token uma concessão antiga que a regra não aceita mais |
 | `tenant` | `own`, `customers`, `installation` | Se a rota age no tenant do token, no de um cliente ou na instalação inteira. Numa instalação `byoc`, as rotas `customers` não existem (404) e ninguém recebe esses escopos |
 
-Um escopo da plataforma é o que tem `tenant` `customers` ou `installation`. Os outros produtos ainda declaram só as marcas.
+Um escopo da plataforma é o que tem `tenant` `customers` ou `installation`. Todo produto declara os seus do mesmo jeito, e um escopo sem `callers` ou sem `tenant` não entra no catálogo. A lista completa está em [quem pode chamar o quê](/acessos).
 
 ## Marcas
 
@@ -55,7 +55,7 @@ Cada escopo pode ter marcas, que mudam como ele é concedido e usado:
 
 | Marca | Efeito |
 |---|---|
-| `platform_only` | Só se concede no tenant da plataforma. Fora dele, o catálogo o esconde e a concessão é recusada (`scope_platform_only`, `KAGI-0010`) |
+| `platform_only` | Não é declarada: é o escopo que não aceita nem pessoa nem app. Só se concede no tenant da plataforma. Fora dele, o catálogo o esconde e a concessão é recusada (`scope_platform_only`, `KAGI-0010`) |
 | `money` | Move dinheiro. O produto exige token ligado a DPoP e `amr` com `mfa`; o Kagi não emite sem DPoP |
 | `step_up` | A API exige de uma pessoa o `mfa` no `amr`; app passa; o tenant com segundo fator desligado é dispensado. O console avisa antes; quem recusa é a API |
 | `fresh_mfa` | A API exige `mfa` de no máximo 10 minutos; app é recusado; vale também no tenant com segundo fator desligado |
@@ -158,7 +158,7 @@ Só há exceção para quem age em nome do sistema (workers, eventos). O convite
 
 Um escopo que só um operador pode ter só vale depois que **outro** operador o confirma, em até 24 horas. Não importa de onde ele veio: o profile `platform-operator`, um escopo solto, um profile do tenant que mudou ou uma pessoa reativada. Até lá a pessoa guarda a concessão, e o escopo não entra em `EffectiveScopes` nem no token. Quem pediu não confirma, nem a própria pessoa, que antes precisa ter cadastrado o segundo fator.
 
-Os dois primeiros operadores vêm da configuração (`KAGI_BOOTSTRAP_ADMIN_*` e `KAGI_BOOTSTRAP_SECOND_OPERATOR_*`). `KAGI_SECOND_OPERATOR=off` dispensa o segundo, e o Kagi só o aceita com `DEPLOYMENT_ENV` `local` ou `dev`.
+Os dois primeiros operadores vêm da configuração (`KAGI_BOOTSTRAP_ADMIN_*` e `KAGI_BOOTSTRAP_SECOND_OPERATOR_*`). `KAGI_SECOND_OPERATOR=off` dispensa o segundo, e o Kagi só sobe com ele quando `DEPLOYMENT_ENV` está definido como `local` ou `dev`. A variável não tem valor padrão.
 
 ### O último admin
 

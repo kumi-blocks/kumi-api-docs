@@ -1,0 +1,11 @@
+{
+  "kagi:tenants:apply": "Mantém o login da sua organização igual ao contrato: abre, suspende ou encerra",
+  "kagi:tenants:invite": "Convida o primeiro administrador por email e acompanha o convite. Só a pessoa convidada recebe o link",
+  "kagi:tenants:recover": "Começa a recuperação quando a organização perde todos os administradores. O link vai só para o contato que vocês registraram, e vocês podem cancelar",
+  "kagi:domains:release": "Libera um domínio de email que a organização verificou, quando há disputa sobre de quem ele é",
+  "kanri:tenants:read": "Lê o cadastro da organização: nome, contrato, plano, produtos e estado",
+  "kanri:tenants:write": "Cria a organização e muda o contrato dela",
+  "kanri:tenants:lifecycle": "Suspende, reativa ou encerra a organização. O encerramento pede dois operadores",
+  "kanri:licenses:read": "Lê e baixa as licenças da organização",
+  "kanri:licenses:issue": "Registra e cancela licenças da organização"
+}

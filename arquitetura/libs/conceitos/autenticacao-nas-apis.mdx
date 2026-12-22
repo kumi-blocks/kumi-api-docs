@@ -20,8 +20,8 @@ flowchart TD
   tok -->|"JWKS sem chaves"| e2["503 KUMI-0015"]
   tok --> dpop["Token vinculado a DPoP: confere a prova"]
   dpop -->|"prova inválida ou repetida"| e1
-  dpop --> pol["RoutePolicy: o escopo da rota está no token?"]
-  pol -->|"falta escopo ou rota sem política"| e3["403 KUMI-0004"]
+  dpop --> pol["RoutePolicy: a rota aceita este chamador, e o escopo está no token?"]
+  pol -->|"outro chamador, falta escopo ou rota sem política"| e3["403 KUMI-0004"]
   pol --> money["Rota de dinheiro: DPoP e MFA"]
   money -->|"sem DPoP ou sem MFA"| e1
   money --> ten["kumi-tenancy: tenant admitido?"]
@@ -31,7 +31,7 @@ flowchart TD
   rl --> ok["Handler"]
 ```
 
-A ordem é fixa: token (e a prova DPoP, quando o token é vinculado), escopo da rota, tenant e rate limit. O middleware precisa rodar dentro do `ServeMux`, porque lê o padrão da rota em `r.Pattern`, como `POST /v1/transactions`.
+A ordem é fixa: token (e a prova DPoP, quando o token é vinculado), chamador e escopo da rota, tenant e rate limit. O middleware precisa rodar dentro do `ServeMux`, porque lê o padrão da rota em `r.Pattern`, como `POST /v1/transactions`.
 
 ### O token
 
@@ -47,7 +47,7 @@ Há um só formato de token: o access token emitido pelo Kagi, assinado com `ES2
 | `tid` | obrigatório e um UUID. É o tenant da requisição |
 | Folga de relógio | `AUTH_LEEWAY`, padrão `30s`, máximo `5m` |
 
-Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app), `auth_time` (quando a pessoa se autenticou), `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi) e `kumi_caller` (`person`, `operator`, `app` ou `service:<nome>`). Quando o contrato declara `callers` num escopo, a política recusa os outros chamadores com `403 KUMI-0004`, e um token sem `kumi_caller` com `401 KUMI-0002`.
+Das claims, o serviço lê `tid` (tenant), `sub`, `client_id`, `scope` (separado por espaço), `amr` (ausente em token de app), `auth_time` (quando a pessoa se autenticou), `kumi_mfa` (`required` ou `optional`, a política de segundo fator do tenant, assinada pelo Kagi) e `kumi_caller` (`person`, `operator`, `app` ou `service:<nome>`). Um token sem `kumi_caller` é recusado com `401 KUMI-0002`. Todo escopo do contrato declara `callers`, e a política recusa os outros chamadores com `403 KUMI-0004`. A lista de quem pode chamar cada escopo está em [quem pode chamar o quê](/acessos).
 
 ### O JWKS e a rotação de chave
 
@@ -130,11 +130,12 @@ O que a política guarda de cada operação:
 | `operationId` | vai no registro de acesso como `route` ([ADR 23](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md)) |
 | `x-kumi-audit: sensitive` | marca a leitura como sensível para a trilha de auditoria |
 | `x-kumi-surface` | não é lido pelo `kumi-auth`. É a superfície CQRS da operação, `query` ou `write` |
-| `x-kumi-scopes`, na raiz do documento | as marcas `step_up` e `fresh_mfa` do escopo. Uma marca desconhecida faz a partida falhar |
+| `x-kumi-scopes`, na raiz do documento | de cada escopo: quem o chama (`callers`), em qual tenant (`tenant`), o que ele dá a outra pessoa (`grants`) e as marcas `money`, `step_up`, `fresh_mfa` e `separated`. Um escopo sem `callers` ou sem `tenant`, ou uma marca desconhecida, faz a partida falhar ([ADR 42](https://github.com/kumi-blocks/architecture/blob/develop/adr/42-padrao-unico-de-acesso.md)) |
+| `x-kumi-open` | a classe (`public`, `token` ou `console`) e o motivo de uma rota sem escopo |
 
 ### Um escopo por operação
 
-Toda operação precisa nomear **exatamente um** escopo do esquema, na própria `security` ou na `security` do documento. Operação sem escopo, com mais de um, ou com escopo malformado faz a partida do serviço falhar, e não a requisição. O escopo é `recurso:ação` em minúsculas, com o recurso podendo ter partes, como `kura:transactions:write`. Um produto com rotas de dinheiro documentadas sob outro esquema (o Kura usa `dpopAuth`) passa o nome dele como esquema extra.
+Toda operação precisa nomear **exatamente um** escopo do esquema, na própria `security` ou na `security` do documento, ou declarar `x-kumi-open`. Operação sem um dos dois, com mais de um escopo, ou com escopo malformado faz a partida do serviço falhar, e não a requisição. O escopo é `recurso:ação` em minúsculas, com o recurso podendo ter partes, como `kura:transactions:write`. Um produto com rotas de dinheiro documentadas sob outro esquema (o Kura usa `dpopAuth`) passa o nome dele como esquema extra.
 
 Em tempo de requisição, uma rota que não está na política responde `403`. Os padrões marcados como "só autenticado" (`authenticatedOnly`) exigem apenas um token válido, o que serve para o 404 genérico.
 
@@ -147,12 +148,12 @@ O único valor aceito é `sensitive`. Outro valor reprova o contrato. Ele marca 
 Cada operação declara `query` ou `write`, a divisão CQRS da API. No Kura e no Kiroku, todo `GET` é `query` e o resto é `write` (o Kiroku tem um teste de contrato que confere isso). A superfície permite expor só parte da API em um processo: o Kura escolhe o que servir por `KURA_API_SURFACES` (`write`, `query` ou os dois). O `kumi-auth` ignora a extensão, porque ela serve ao roteamento e à implantação, não à autorização.
 
 <Note>
-O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, rótulos e marcas como `money`) é também o catálogo de escopos do [ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). Dele, o `NewRoutePolicyFromOpenAPI` impõe `step_up` e `fresh_mfa`. As rotas de dinheiro vêm da lista `MoneyPermissions` mais os escopos que o serviço marca com `WithMoneyPermissions`.
+O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, quem os chama, rótulos e marcas) é também o catálogo de escopos do [ADR 32](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md). Dele, o `NewRoutePolicyFromOpenAPI` impõe `callers`, `tenant`, `step_up` e `fresh_mfa`. As rotas de dinheiro vêm da lista `MoneyPermissions` mais os escopos que o serviço marca com `WithMoneyPermissions`.
 </Note>
 
 ### Quando o serviço não usa o OpenAPI
 
-Os cinco serviços com API, o Kagi inclusive, montam a política do OpenAPI. Um serviço sem contrato pode montar a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para permissão, e passar os `operationId` com `policy.WithOperations`. Essa política não tem marcas nem `callers`.
+Os cinco serviços com API, o Kagi inclusive, montam a política do OpenAPI. Um serviço sem contrato, como um gRPC, monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para `auth.Scope`. O `auth.Scope` é o mesmo que o contrato declara, com as mesmas regras: sem `callers` e `tenant`, o serviço não sobe. Só o contrato pode ter um escopo sobre o tenant de um cliente (`tenant: customers`).
 
 ## Respostas de erro
 
