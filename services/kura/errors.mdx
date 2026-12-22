@@ -7,53 +7,53 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 
 | Rota | Códigos |
 |---|---|
-| `DELETE /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `DELETE /kura/v1/ledgers/{ledger_id}/routes/{route_code}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/accounts/{account_id}/balances/{asset}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/accounts/{account_id}/balances` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/accounts/{account_id}/statement` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/accounts/{account_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/accounts` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/assets/{asset}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/assets` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/holders/{holder_id}/accounts` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/holders/{holder_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/holders` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/holds/{hold_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/holds` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/closes/{day}/balances` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/closes/{day}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/closes` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees/versions/{fee_version}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}/versions/{route_version}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}/routes` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers/{ledger_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/ledgers` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/license` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/scheduled-transactions/{scheduled_transaction_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/scheduled-transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/transactions/{transaction_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `GET /kura/v1/transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PATCH /kura/v1/accounts/{account_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0015`, `KURA-0017`, `KURA-0021` |
-| `PATCH /kura/v1/holders/{holder_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /kura/v1/accounts` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0014`, `KURA-0021` |
-| `POST /kura/v1/assets` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /kura/v1/holders` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /kura/v1/holds/{hold_id}/cancel` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0003` |
-| `POST /kura/v1/holds/{hold_id}/commit` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0001`, `KURA-0002`, `KURA-0003`, `KURA-0004`, `KURA-0005`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0012`, `KURA-0013`, `KURA-0016`, `KURA-0019`, `KURA-0022`, `KURA-0023` |
-| `POST /kura/v1/holds` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0001`, `KURA-0002`, `KURA-0008`, `KURA-0009`, `KURA-0013`, `KURA-0014`, `KURA-0016` |
-| `POST /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees/simulation` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0002`, `KURA-0004`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0019`, `KURA-0023` |
-| `POST /kura/v1/ledgers/{ledger_id}/routes` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0008`, `KURA-0009`, `KURA-0014`, `KURA-0020` |
-| `POST /kura/v1/ledgers` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0017` |
-| `POST /kura/v1/scheduled-transactions/{scheduled_transaction_id}/cancel` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0024` |
-| `POST /kura/v1/scheduled-transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0002`, `KURA-0004`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0019` |
-| `POST /kura/v1/transactions/{transaction_id}/reversal` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0001`, `KURA-0002`, `KURA-0004`, `KURA-0006`, `KURA-0007`, `KURA-0013`, `KURA-0016`, `KURA-0018` |
-| `POST /kura/v1/transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0001`, `KURA-0002`, `KURA-0004`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0019`, `KURA-0023` |
-| `PUT /kura/v1/accounts/{account_id}/balances/{asset}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0009`, `KURA-0016` |
-| `PUT /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0014`, `KURA-0023` |
-| `PUT /kura/v1/ledgers/{ledger_id}/routes/{route_code}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KURA-0008`, `KURA-0009`, `KURA-0020` |
+| `DELETE /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `DELETE /kura/v1/ledgers/{ledger_id}/routes/{route_code}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/accounts/{account_id}/balances/{asset}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/accounts/{account_id}/balances` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/accounts/{account_id}/statement` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/accounts/{account_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/accounts` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/assets/{asset}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/assets` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/holders/{holder_id}/accounts` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/holders/{holder_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/holders` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/holds/{hold_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/holds` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}/closes/{day}/balances` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}/closes/{day}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}/closes` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees/versions/{fee_version}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}/versions/{route_version}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}/routes/{route_code}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/ledgers/{ledger_id}/routes` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/ledgers/{ledger_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/ledgers` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/license` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/scheduled-transactions/{scheduled_transaction_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/scheduled-transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /kura/v1/transactions/{transaction_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0026` |
+| `GET /kura/v1/transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `PATCH /kura/v1/accounts/{account_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0015`, `KURA-0017`, `KURA-0021` |
+| `PATCH /kura/v1/holders/{holder_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `POST /kura/v1/accounts` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0014`, `KURA-0021`, `KURA-0025` |
+| `POST /kura/v1/assets` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0025` |
+| `POST /kura/v1/holders` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0025` |
+| `POST /kura/v1/holds/{hold_id}/cancel` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0003` |
+| `POST /kura/v1/holds/{hold_id}/commit` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0001`, `KURA-0002`, `KURA-0003`, `KURA-0004`, `KURA-0005`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0012`, `KURA-0013`, `KURA-0016`, `KURA-0019`, `KURA-0022`, `KURA-0023`, `KURA-0025` |
+| `POST /kura/v1/holds` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0001`, `KURA-0002`, `KURA-0008`, `KURA-0009`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0025` |
+| `POST /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees/simulation` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0002`, `KURA-0004`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0019`, `KURA-0023` |
+| `POST /kura/v1/ledgers/{ledger_id}/routes` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0008`, `KURA-0009`, `KURA-0014`, `KURA-0020`, `KURA-0025` |
+| `POST /kura/v1/ledgers` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KUMI-0017`, `KURA-0025` |
+| `POST /kura/v1/scheduled-transactions/{scheduled_transaction_id}/cancel` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0024` |
+| `POST /kura/v1/scheduled-transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0002`, `KURA-0004`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0019`, `KURA-0025` |
+| `POST /kura/v1/transactions/{transaction_id}/reversal` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0001`, `KURA-0002`, `KURA-0004`, `KURA-0006`, `KURA-0007`, `KURA-0013`, `KURA-0016`, `KURA-0018`, `KURA-0025` |
+| `POST /kura/v1/transactions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0001`, `KURA-0002`, `KURA-0004`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0011`, `KURA-0013`, `KURA-0014`, `KURA-0016`, `KURA-0019`, `KURA-0023`, `KURA-0025` |
+| `PUT /kura/v1/accounts/{account_id}/balances/{asset}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0009`, `KURA-0016` |
+| `PUT /kura/v1/ledgers/{ledger_id}/routes/{route_code}/fees` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0008`, `KURA-0009`, `KURA-0010`, `KURA-0014`, `KURA-0023` |
+| `PUT /kura/v1/ledgers/{ledger_id}/routes/{route_code}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KURA-0008`, `KURA-0009`, `KURA-0020` |
 
 ## Catálogo
 
@@ -73,6 +73,7 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `KUMI-0013` | 401 | Tenant not resolved |
 | `KUMI-0014` | 500 | Internal error |
 | `KUMI-0015` | 503 | Service unavailable |
+| `KUMI-0016` | 403 | Usage limit reached |
 | `KUMI-0017` | 403 | License expired |
 | `KURA-0001` | 422 | Insufficient funds |
 | `KURA-0002` | 422 | Account blocked |
@@ -98,3 +99,5 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `KURA-0022` | 422 | Route does not consume the hold |
 | `KURA-0023` | 422 | Fee package does not match the route |
 | `KURA-0024` | 409 | Scheduled transaction not pending |
+| `KURA-0025` | 409 | Already exists |
+| `KURA-0026` | 409 | min_version not reached |

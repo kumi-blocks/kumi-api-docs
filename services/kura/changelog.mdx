@@ -3,6 +3,224 @@ title: "Changelog"
 description: "Mudanças da API Ledger, a mais recente primeiro."
 ---
 
+<Update label="2026-12-22 · 53392e4" description="Contrato 1.0.0, de kumi-blocks/kura">
+
+### GET /kura/v1/accounts
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/accounts
+- :warning: added the new `KUMI-0008` enum value to the `allOf[subschema #2]/code` response property for the response status `422`
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  the response header `Idempotent-Replayed` was added for the status `201`
+
+### GET /kura/v1/accounts/&#123;account_id&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### PATCH /kura/v1/accounts/&#123;account_id&#125;
+- :warning: added the new `KUMI-0006` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0008` enum value to the `allOf[subschema #2]/code` response property for the response status `422`
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+
+### GET /kura/v1/accounts/&#123;account_id&#125;/balances
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/accounts/&#123;account_id&#125;/balances/&#123;asset&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### PUT /kura/v1/accounts/&#123;account_id&#125;/balances/&#123;asset&#125;
+- :warning: added the new `KUMI-0008` enum value to the `allOf[subschema #2]/code` response property for the response status `422`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+-  added the non-success response with the status `409`
+
+### GET /kura/v1/accounts/&#123;account_id&#125;/statement
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/assets
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/assets
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  the response header `Idempotent-Replayed` was added for the status `201`
+-  added the non-success response with the status `422`
+
+### GET /kura/v1/assets/&#123;asset&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/holders
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/holders
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  the response header `Idempotent-Replayed` was added for the status `201`
+-  added the non-success response with the status `422`
+
+### GET /kura/v1/holders/&#123;holder_id&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### PATCH /kura/v1/holders/&#123;holder_id&#125;
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+-  added the non-success response with the status `422`
+
+### GET /kura/v1/holders/&#123;holder_id&#125;/accounts
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/holds
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/holds
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/holds/&#123;hold_id&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### POST /kura/v1/holds/&#123;hold_id&#125;/cancel
+- :warning: added the new `KUMI-0006` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/holds/&#123;hold_id&#125;/commit
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/ledgers
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/ledgers
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  the response header `Idempotent-Replayed` was added for the status `201`
+-  added the non-success response with the status `422`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/closes
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/closes/&#123;day&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/closes/&#123;day&#125;/balances
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/routes
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/ledgers/&#123;ledger_id&#125;/routes
+- :warning: added the new `KUMI-0008` enum value to the `allOf[subschema #2]/code` response property for the response status `422`
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  the response header `Idempotent-Replayed` was added for the status `201`
+
+### DELETE /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+-  added the non-success response with the status `409`
+-  added the non-success response with the status `422`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### PUT /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;
+- :warning: added the new `KUMI-0008` enum value to the `allOf[subschema #2]/code` response property for the response status `422`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+-  added the non-success response with the status `409`
+
+### DELETE /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+-  added the non-success response with the status `409`
+-  added the non-success response with the status `422`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### PUT /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees
+- :warning: added the new `KUMI-0008` enum value to the `allOf[subschema #2]/code` response property for the response status `422`
+- :warning: added the new `KUMI-0009` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  the response header `Idempotent-Replayed` was added for the status `200`
+
+### POST /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees/simulation
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  added the non-success response with the status `409`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/fees/versions/&#123;fee_version&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/ledgers/&#123;ledger_id&#125;/routes/&#123;route_code&#125;/versions/&#123;route_version&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/license
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /kura/v1/scheduled-transactions
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/scheduled-transactions
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/scheduled-transactions/&#123;scheduled_transaction_id&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### POST /kura/v1/scheduled-transactions/&#123;scheduled_transaction_id&#125;/cancel
+- :warning: added the new `KUMI-0006` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+-  removed the `KUMI-0007` enum value from the `allOf[subschema #2]/code` response property for the response status `400`
+
+### GET /kura/v1/transactions
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /kura/v1/transactions
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+
+### GET /kura/v1/transactions/&#123;transaction_id&#125;
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0026` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+-  removed the `KUMI-0006` enum value from the `allOf[subschema #2]/code` response property for the response status `409`
+
+### POST /kura/v1/transactions/&#123;transaction_id&#125;/reversal
+- :warning: added the new `KUMI-0016` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+- :warning: added the new `KURA-0025` enum value to the `allOf[subschema #2]/code` response property for the response status `409`
+
+</Update>
+
 <Update label="2026-12-22 · 63403fc" description="Contrato 1.0.0, de kumi-blocks/kura">
 
 ### PUT /kura/v1/accounts/&#123;account_id&#125;/balances/&#123;asset&#125;
