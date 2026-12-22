@@ -2,5 +2,5 @@ name: nagare
 title: Webhooks
 route_prefix: /nagare
 version: 1.0.0
-source: kumi-blocks/nagare@920b3638e3209107dfc1fc726ddbe25d48d90dc0
+source: kumi-blocks/nagare@cfcf6d53c8cdf0f8f909d572c1d8b024a89aefcd
 published_at: "2026-12-22"
