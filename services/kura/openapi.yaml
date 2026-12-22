@@ -2057,7 +2057,8 @@ info:
 
     The scope of each operation is in its `security` requirement (`bearerAuth`). The
     `x-kumi-scopes` block at the root of this document declares every scope with its
-    description, the console page it serves and its marks: `money` (DPoP-bound token and,
+    description, the console page it serves, who may call it (`callers`: a person or an app, on
+    the tenant of the token) and its marks: `money` (DPoP-bound token and,
     for a person, multi-factor authentication) and `step_up` (a token issued to a person must
     prove multi-factor authentication, unless the tenant made it optional; an app's token
     passes). A person's token without the proof is answered `401` `KUMI-0002` with an
@@ -2132,7 +2133,7 @@ info:
 
     | Code | Meaning | Retry |
     |---|---|---|
-    | `KUMI-0006` | The write lost to concurrent ones, after the server tried it 3 times. Nothing was written | Yes: the same request, after a short random wait |
+    | `KUMI-0006` | The write lost to concurrent ones. Nothing was written | Yes: the same request, after a short random wait |
     | `KUMI-0009` | A request with the same `Idempotency-Key` is still running | Yes: the same request, after a short wait |
     | `KURA-0025` | A value that must be unique is already used: a ledger's name, an asset or route code, an account's alias, a holder's document or an `external_id` | No: use another value, or the resource that already has it |
     | `KURA-0026` | The read has not reached `min_version` | Yes: the same read, after the seconds in `Retry-After` |
@@ -12943,6 +12944,10 @@ paths:
                 $ref: '#/components/schemas/FeePackage'
           description: Fee package created
           headers:
+            Idempotent-Replayed:
+              schema:
+                description: true when the response is a replay of an earlier request.
+                type: boolean
             RateLimit:
               description: Remaining requests and seconds to the reset of the tenant's quota (IETF RateLimit header fields draft).
               schema:
@@ -17496,51 +17501,91 @@ x-kumi-scopes:
       label:
         en: Ledgers
         pt: Ledgers
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:ledgers:write
       description: Create ledgers
       label:
         en: Ledgers
         pt: Ledgers
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:assets:read
       description: Read assets
       label:
         en: Assets
         pt: Ativos
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:assets:write
       description: Create assets
       label:
         en: Assets
         pt: Ativos
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:accounts:read
       description: Read accounts, including the accounts of a holder
       label:
         en: Accounts
         pt: Contas
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:accounts:write
       description: Create and update accounts
       label:
         en: Accounts
         pt: Contas
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:holders:read
       description: Read holders
       label:
         en: Holders
         pt: Titulares
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:holders:write
       description: Create and update holders
       label:
         en: Holders
         pt: Titulares
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:balances:read
       description: Read balances
       label:
         en: Balances
         pt: Saldos
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:limits:write
       description: Set the overdraft limit of a balance
       label:
         en: Balances
         pt: Saldos
+      callers:
+        - person
+        - app
+      tenant: own
       marks:
         - step_up
     - name: kura:statements:read
@@ -17548,16 +17593,28 @@ x-kumi-scopes:
       label:
         en: Statements
         pt: Extratos
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:transactions:read
       description: Read transactions and scheduled transactions
       label:
         en: Transactions
         pt: Transações
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:transactions:write
       description: Post transactions and schedule or cancel scheduled transactions
       label:
         en: Transactions
         pt: Transações
+      callers:
+        - person
+        - app
+      tenant: own
       marks:
         - money
     - name: kura:transactions:reverse
@@ -17565,6 +17622,10 @@ x-kumi-scopes:
       label:
         en: Transactions
         pt: Transações
+      callers:
+        - person
+        - app
+      tenant: own
       marks:
         - money
     - name: kura:holds:read
@@ -17572,11 +17633,19 @@ x-kumi-scopes:
       label:
         en: Holds
         pt: Bloqueios
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:holds:write
       description: Create, commit and cancel holds
       label:
         en: Holds
         pt: Bloqueios
+      callers:
+        - person
+        - app
+      tenant: own
       marks:
         - money
     - name: kura:routes:read
@@ -17584,21 +17653,37 @@ x-kumi-scopes:
       label:
         en: Routes
         pt: Rotas
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:routes:write
       description: Create, update and delete routes
       label:
         en: Routes
         pt: Rotas
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:fees:read
       description: Read fee packages and simulate the fees of a posting
       label:
         en: Fees
         pt: Tarifas
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kura:fees:write
       description: Set and delete fee packages
       label:
         en: Fees
         pt: Tarifas
+      callers:
+        - person
+        - app
+      tenant: own
       marks:
         - step_up
     - name: kura:license:read
@@ -17606,3 +17691,7 @@ x-kumi-scopes:
       label:
         en: License
         pt: Licença
+      callers:
+        - person
+        - app
+      tenant: own
