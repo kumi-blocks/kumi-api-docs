@@ -7,10 +7,10 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 
 | Rota | Códigos |
 |---|---|
-| `DELETE /v1/apps/{app_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `DELETE /v1/apps/{app_id}` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/branding/logo/{variant}` | `KAGI-0012`, `KAGI-0027`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/identity-domains/{domain}` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `DELETE /v1/identity-providers/{provider_name}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `DELETE /v1/identity-providers/{provider_name}` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/messaging/email` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/messaging/sms` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/profiles/{profile_name}` | `KAGI-0012`, `KAGI-0022`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
@@ -40,11 +40,11 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `GET /v1/users/{user_id}/federated-identities` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/users/{user_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/users` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/apps` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/apps` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/identity-domains/{domain}/verify` | `KAGI-0012`, `KAGI-0040`, `KAGI-0042`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/identity-domains` | `KAGI-0012`, `KAGI-0041`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/identity-providers` | `KAGI-0026`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/keys/rotate` | `KAGI-0007`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/identity-providers` | `KAGI-0012`, `KAGI-0026`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/keys/rotate` | `KAGI-0007`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/messaging/email/test` | `KAGI-0008`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/messaging/sms/test` | `KAGI-0008`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/profiles` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
@@ -58,31 +58,30 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `POST /v1/sign-in/password` | `KAGI-0014`, `KAGI-0015`, `KAGI-0016`, `KAGI-0019`, `KAGI-0024`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/sso/finish` | `KAGI-0014`, `KAGI-0016`, `KAGI-0018`, `KAGI-0019`, `KAGI-0024`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/sso/start` | `KAGI-0016`, `KAGI-0043`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/tenants/{tenant_id}/admin-apps` | `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/tenants/{tenant_id}/identity-domains/{domain}/release` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/tenants/{tenant_id}/onboarding/people/{user_id}/cancel` | `KAGI-0012`, `KAGI-0013`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/tenants/{tenant_id}/onboarding/people/{user_id}/reissue` | `KAGI-0004`, `KAGI-0012`, `KAGI-0013`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/tenants/{tenant_id}/onboarding/people` | `KAGI-0004`, `KAGI-0012`, `KAGI-0020`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/users/{user_id}/disable` | `KAGI-0021`, `KAGI-0046`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/users/{user_id}/enable` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/users/{user_id}/mfa/reset` | `KAGI-0005`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/users/{user_id}/mfa/reset` | `KAGI-0005`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/users/{user_id}/unlock` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/users` | `KAGI-0003`, `KAGI-0004`, `KAGI-0010`, `KAGI-0011`, `KAGI-0020`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PUT /v1/apps/{app_id}/scopes` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/users` | `KAGI-0003`, `KAGI-0004`, `KAGI-0010`, `KAGI-0011`, `KAGI-0012`, `KAGI-0020`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/apps/{app_id}/scopes` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/branding/logo/{variant}` | `KAGI-0012`, `KAGI-0027`, `KAGI-0028`, `KAGI-0029`, `KAGI-0030`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/branding` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PUT /v1/identity-providers/{provider_name}` | `KAGI-0026`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/identity-providers/{provider_name}` | `KAGI-0012`, `KAGI-0026`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/ip-allowlist` | `KAGI-0012`, `KAGI-0025`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/messaging/email` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/messaging/sms` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/mfa-policy` | `KAGI-0012`, `KAGI-0023`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PUT /v1/password-policy` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PUT /v1/password-recovery` | `KAGI-0006`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/password-policy` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/password-recovery` | `KAGI-0006`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/profiles/{profile_name}` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/sign-in-policy` | `KAGI-0012`, `KAGI-0045`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PUT /v1/system-settings` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/system-settings` | `KAGI-0012`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/tenants/{tenant_id}` | `KAGI-0009`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `PUT /v1/users/{user_id}/access` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0021`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/users/{user_id}/access` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0012`, `KAGI-0021`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/users/{user_id}/break-glass` | `KAGI-0012`, `KAGI-0046`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 
 ## Catálogo

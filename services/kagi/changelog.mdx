@@ -3,6 +3,71 @@ title: "Changelog"
 description: "Mudanças da API Identidade, a mais recente primeiro."
 ---
 
+<Update label="2026-12-22 · 485ab5c" description="Contrato 1.0.0, de kumi-blocks/kagi">
+
+### POST /v1/apps
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### DELETE /v1/apps/&#123;app_id&#125;
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### PUT /v1/apps/&#123;app_id&#125;/scopes
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /v1/audit
+-  endpoint reactivated
+-  the optional response header `Deprecation` removed for the status `200`
+-  the optional response header `Link` removed for the status `200`
+
+### POST /v1/identity-providers
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### DELETE /v1/identity-providers/&#123;provider_name&#125;
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### PUT /v1/identity-providers/&#123;provider_name&#125;
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /v1/keys/rotate
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### PUT /v1/password-policy
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### PUT /v1/password-recovery
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### GET /v1/scopes
+- :warning: added the required property `modules/items/scopes/items/fresh_mfa` to the response with the `200` status
+
+### POST /v1/sign-in/password
+-  added the new optional request property `step_up`
+
+### POST /v1/sign-in/sso/start
+-  added the new optional request property `step_up`
+
+### PUT /v1/system-settings
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /v1/tenants/&#123;tenant_id&#125;/admin-apps
+- :warning: API path removed without deprecation
+
+### POST /v1/users
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### PUT /v1/users/&#123;user_id&#125;/access
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+### POST /v1/users/&#123;user_id&#125;/mfa/reset
+- :warning: added the new `KAGI-0012` enum value to the `allOf[subschema #2]/code` response property for the response status `403`
+
+## Components
+-  removed the schema `CreateAdminAppInputBody`
+
+
+**Esta versão quebra compatibilidade.**
+</Update>
+
 <Update label="2026-12-19 · 29f2565" description="Contrato 1.0.0, de kumi-blocks/kagi">
 Primeira versão publicada.
 </Update>
