@@ -92,4 +92,24 @@ O segredo fica só no servidor. Não o coloque em aplicativo móvel, em código 
 
 ### Trocar o segredo
 
-O segredo de um app não muda. Para trocá-lo, crie outro app com os mesmos escopos, publique o servidor com o client ID e o segredo novos e, quando nada mais usar o antigo, apague-o em **Delete app**. Os tokens do app apagado deixam de valer.
+O app continua o mesmo, com o mesmo client ID: só o segredo muda.
+
+<Steps>
+  <Step title="Gere o segredo novo">
+    Abra o app e clique em **Rotate secret**. O console mostra o segredo novo uma única vez.
+  </Step>
+  <Step title="Publique o servidor com ele">
+    O segredo anterior ainda vale por 1 dia, e a página do app mostra até quando. Nesse prazo os dois funcionam, então nada para.
+  </Step>
+  <Step title="Encerre o anterior">
+    Quando nenhum servidor usar mais o segredo anterior, clique em **End previous secret**, ou deixe o prazo acabar.
+  </Step>
+</Steps>
+
+Se o segredo vazou, não espere: gere o novo e clique logo em **End previous secret**. O segredo anterior para na hora, e todos os tokens que o app já tem deixam de valer. Um servidor que já usa o segredo novo recebe `401` `KUMI-0002`, pede outro token e segue. Os outros param até receberem o segredo novo.
+
+Girar o segredo de novo antes do fim do prazo também encerra na hora o mais antigo.
+
+<Note>
+Para trocar o segredo, você precisa da permissão para gerir apps e de cada escopo que o app tem.
+</Note>

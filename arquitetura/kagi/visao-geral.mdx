@@ -136,8 +136,10 @@ O Kagi publica pelo outbox, na mesma transação da mudança:
 | Tópico | Evento | Quem lê |
 |---|---|---|
 | `kagi.audit.v1` | `kagi.audit.recorded.v1` | Kiroku |
-| `kagi.access.v1` | `kagi.access.revoked.v1` | Kura e o próprio Kagi, pela `kumi-auth` |
-| `kagi.key.v1` | `kagi.key.rotated.v1` | Kura, Nagare e Kiroku, pela `kumi-auth`; o Kanri relê o JWKS quando vê um `kid` desconhecido |
+| `kagi.access.v1` | `kagi.access.revoked.v1` | Kura, Nagare, Kiroku, Kanri e o próprio Kagi, pela `kumi-auth` |
+| `kagi.key.v1` | `kagi.key.rotated.v1` | Kura, Nagare, Kiroku, Kanri e o próprio Kagi, pela `kumi-auth` |
+
+Os três tópicos precisam existir antes do Kagi. O `/readyz` só responde 200 depois da primeira leitura de `kagi.access.v1`, e um tópico vazio basta: a primeira subida não espera nenhum login nem token. Em um banco vazio, o Kagi cria a chave de assinatura antes de abrir a porta HTTP.
 
 `KAGI_WORKERS` (padrão `relay,rotation`) escolhe os laços que o processo roda:
 

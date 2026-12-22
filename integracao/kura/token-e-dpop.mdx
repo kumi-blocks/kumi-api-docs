@@ -523,7 +523,7 @@ O endpoint de token responde no formato do OAuth: `error` e `error_description`.
 
 | `error` | Status | O que fazer |
 |---|---|---|
-| `invalid_client` | 401 | Confira o client ID e o segredo, e se o app ainda existe |
+| `invalid_client` | 401 | Confira o client ID e o segredo, se ele não foi [trocado](/integracao/kura/comece-aqui#trocar-o-segredo) e se o app ainda existe |
 | `invalid_dpop_proof` | 400 | Confira `htu`, `htm`, a chave e o relógio |
 | `invalid_request` | 400 | Você pediu um escopo que move dinheiro sem enviar a prova |
 | `invalid_target` | 400 | O `resource` está errado, ou o app não tem nenhum dos escopos pedidos |

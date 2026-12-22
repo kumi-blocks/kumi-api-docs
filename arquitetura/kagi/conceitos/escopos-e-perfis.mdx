@@ -142,7 +142,7 @@ O tenant cria os profiles dele pela API (`/v1/profiles`), sobre o catálogo. O K
 
 ### Regra contra escalada
 
-Só se concede o que o autor tem. Vale para todo escopo e para profile, pessoa e app: criar ou mudar profile, `POST /v1/users`, `PUT /v1/users/{user_id}/access`, `POST /v1/apps` e `PUT /v1/apps/{app_id}/scopes`. A conta usa o que o autor tem no banco, não o que o token dele carrega, porque um token enviado ao Kagi só tem escopos do Kagi. Manter um escopo que o alvo já tem não conta como conceder. Violação responde `scope_not_held` (`KAGI-0011`).
+Só se concede o que o autor tem. Vale para todo escopo e para profile, pessoa e app: criar ou mudar profile, `POST /v1/users`, `PUT /v1/users/{user_id}/access`, `POST /v1/apps` e `PUT /v1/apps/{app_id}/scopes`. A conta usa o que o autor tem no banco, não o que o token dele carrega, porque um token enviado ao Kagi só tem escopos do Kagi. Manter um escopo que o alvo já tem não conta como conceder. Violação responde `scope_not_held` (`KAGI-0011`). Trocar o segredo de um app segue a mesma regra, porque o segredo novo é um meio de agir como o app: quem troca precisa ter os escopos dele.
 
 Duas regras completam essa:
 

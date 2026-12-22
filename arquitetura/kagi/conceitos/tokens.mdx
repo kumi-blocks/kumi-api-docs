@@ -58,7 +58,7 @@ Pontos que valem em qualquer token:
 
 ### Quem verifica
 
-Os produtos verificam com a `kumi-auth`: assinatura pelo JWKS do Kagi (`/.well-known/access-token-jwks`), `iss`, `aud`, `exp` com folga (`AUTH_LEEWAY`, 30 s por padrão), `tid` e o `scope` exigido pela rota. No Kura e na `/v1` do Kagi, um token cuja revogação chegou pelo tópico `kagi.access.v1` também é recusado. Nagare, Kanri e Kiroku ainda não leem esse tópico: neles um token revogado vale até expirar. O próprio Kagi verifica os tokens da `/v1` do mesmo jeito, com a audiência `kagi`.
+Os produtos verificam com a `kumi-auth`: assinatura pelo JWKS do Kagi (`/.well-known/access-token-jwks`), `iss`, `aud`, `exp` com folga (`AUTH_LEEWAY`, 30 s por padrão), `tid` e o `scope` exigido pela rota. Um token cuja revogação chegou pelo tópico `kagi.access.v1` também é recusado, em todos os serviços. O próprio Kagi verifica os tokens da `/v1` do mesmo jeito, com a audiência `kagi`.
 
 ## Audiência
 
@@ -104,7 +104,13 @@ Não existe sessão do Kagi no navegador. Sair é revogar o refresh token em `/a
 
 ## Revogação
 
-Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. O Kura e a `/v1` do próprio Kagi o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Nagare, Kanri e Kiroku ainda não o leem: neles o token revogado vale até expirar, em no máximo 5 minutos. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
+Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. O Kura, o Nagare, o Kiroku, o Kanri e a `/v1` do próprio Kagi o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, encerrar na hora um segredo de app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
+
+## Segredo de um app
+
+`POST /v1/apps/{app_id}/secret/rotate` cria um segredo novo, devolvido uma única vez. O anterior segue valendo por `overlap_seconds` (1 dia por padrão, 7 no máximo, `0` o encerra na hora), e `previous_secret_expires_at` diz até quando. `DELETE /v1/apps/{app_id}/secret/previous` o encerra antes. Só dois segredos coexistem: uma nova troca encerra o mais antigo.
+
+Um token não diz com qual segredo saiu. Por isso, encerrar um segredo na hora revoga todos os tokens do app, que pede outro com o segredo atual. No fim normal do prazo nada é revogado: o último token do segredo anterior vence em até 5 minutos.
 
 ## Rotação das chaves
 

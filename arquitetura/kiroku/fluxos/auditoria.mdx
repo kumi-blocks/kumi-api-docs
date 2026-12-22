@@ -70,7 +70,7 @@ Negações são a exceção: elas saem do produto qualquer que seja a política,
 
 O gravador escreve **um** registro `slog` com `kumi.audit=access` e estes atributos: `kumi.access.id` (UUIDv7, a chave de deduplicação), `kumi.product`, `tid`, `sub`, `client_id`, `jti`, `route` (o `operationId`), `http.method`, `url.path`, `http.status`, `error.code`, `client.ip` e `kumi.access.sensitive`. O trace da requisição acompanha o registro pela ponte OpenTelemetry do `slog`.
 
-O `client.ip` é o último valor de `X-Forwarded-For`, o que a borda acrescenta; sem o header, o endereço do par.
+O `client.ip` é o endereço da conexão. Atrás dos proxies de `AUTH_TRUSTED_PROXIES`, é o primeiro valor do `X-Forwarded-For`, da direita para a esquerda, que não é um deles.
 
 O produto exporta o log por OTLP. O OTel Collector aplica um filtro que mantém só os registros `kumi.audit=access` e os escreve em `kumi.access.v1`, com encoding `otlp_json`, `acks` completos e fila de envio. O pipeline de referência está em `deploy/otel-collector/access-pipeline.yaml` no repositório do Kiroku.
 
