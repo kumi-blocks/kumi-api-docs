@@ -7,6 +7,8 @@ A ordem importa: cada passo usa o `id` que o anterior devolveu. Guarde esses ids
 
 Todas as chamadas levam `Authorization: DPoP` e a prova, como em [Token e DPoP](/integracao/kura/token-e-dpop). Os ids e as datas são ilustrativos.
 
+Envie também um `Idempotency-Key` em toda escrita, com um UUID novo por operação, gravado antes de chamar. Se a resposta se perder, repita com a mesma chave e o mesmo corpo: você recebe a primeira resposta, e nada é criado duas vezes. Ela é obrigatória só ao lançar (passo 5).
+
 ## 1. Criar o ledger
 
 `POST /kura/v1/ledgers`
@@ -51,7 +53,7 @@ O nome é único na sua organização. O fuso define o dia do fechamento diário
 }
 ```
 
-O ativo vale para todos os ledgers da organização. Um `409` `KUMI-0006` aqui diz que o `BRL` já existe: siga em frente. O código e a escala não mudam depois.
+O ativo vale para todos os ledgers da organização. Um `409` `KURA-0025` aqui diz que o `BRL` já existe: siga em frente. O código e a escala não mudam depois.
 
 `scale` é o número de casas decimais. Os valores são sempre um inteiro na menor unidade, enviado como texto: com escala 2, `"50000"` é R\$ 500,00.
 
@@ -219,13 +221,13 @@ As rotas `GET` respondem de uma cópia que fica em dia em geral em menos de 1 se
 }
 ```
 
-Se a cópia ainda não chegou lá, a resposta é `409` `KUMI-0006` com `Retry-After`: espere esses segundos e leia de novo. Sem `min_version`, você pode receber o saldo anterior, ou `404` em algo recém-criado.
+Se a cópia ainda não chegou lá, a resposta é `409` `KURA-0026` com `Retry-After`: espere esses segundos e leia de novo. Sem `min_version`, você pode receber o saldo anterior, ou `404` em algo recém-criado.
 
 Para ler outro recurso logo depois de criá-lo, envie a `version` que a criação devolveu.
 
 ## O programa completo
 
-Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo). Rode uma vez: o nome do ledger, o documento e os `external_id` são únicos, e uma segunda execução recebe `409`.
+Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo). As chaves estão fixas no exemplo: se ele parar no meio, rode de novo, e o que já foi feito volta com a mesma resposta. O nome do ledger, o código do ativo, o documento e os `external_id` são únicos: se já existirem na sua organização, a resposta é `409` `KURA-0025`.
 
 <Tabs>
   <Tab title="TypeScript">
@@ -244,18 +246,22 @@ Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo
     }
 
     const ledger = await callKura<Resource>("POST", "/kura/v1/ledgers", {
+      idempotencyKey: "0198a2c4-7d10-7000-8000-0000000000a1",
       body: { name: "Carteira digital", timezone: "America/Sao_Paulo" },
     });
 
     await callKura("POST", "/kura/v1/assets", {
+      idempotencyKey: "0198a2c4-7d10-7000-8000-0000000000a2",
       body: { code: "BRL", name: "Real brasileiro", scale: 2 },
     });
 
     const holder = await callKura<Resource>("POST", "/kura/v1/holders", {
+      idempotencyKey: "0198a2c4-7d10-7000-8000-0000000000a3",
       body: { type: "company", document: "11.222.333/0001-81", name: "Acme Ltda" },
     });
 
     const settlement = await callKura<Resource>("POST", "/kura/v1/accounts", {
+      idempotencyKey: "0198a2c4-7d10-7000-8000-0000000000a4",
       body: {
         ledger_id: ledger.id,
         alias: "@liquidacao",
@@ -266,6 +272,7 @@ Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo
     });
 
     const customer = await callKura<Resource>("POST", "/kura/v1/accounts", {
+      idempotencyKey: "0198a2c4-7d10-7000-8000-0000000000a5",
       body: {
         ledger_id: ledger.id,
         alias: "@cliente-42",
@@ -336,28 +343,28 @@ Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo
     	}
 
     	var ledger, holder, settlement, customer resource
-    	if err := client.Call(ctx, "POST", "/kura/v1/ledgers", "", map[string]any{
+    	if err := client.Call(ctx, "POST", "/kura/v1/ledgers", "0198a2c4-7d10-7000-8000-0000000000a1", map[string]any{
     		"name": "Carteira digital", "timezone": "America/Sao_Paulo",
     	}, &ledger); err != nil {
     		return err
     	}
-    	if err := client.Call(ctx, "POST", "/kura/v1/assets", "", map[string]any{
+    	if err := client.Call(ctx, "POST", "/kura/v1/assets", "0198a2c4-7d10-7000-8000-0000000000a2", map[string]any{
     		"code": "BRL", "name": "Real brasileiro", "scale": 2,
     	}, nil); err != nil {
     		return err
     	}
-    	if err := client.Call(ctx, "POST", "/kura/v1/holders", "", map[string]any{
+    	if err := client.Call(ctx, "POST", "/kura/v1/holders", "0198a2c4-7d10-7000-8000-0000000000a3", map[string]any{
     		"type": "company", "document": "11.222.333/0001-81", "name": "Acme Ltda",
     	}, &holder); err != nil {
     		return err
     	}
-    	if err := client.Call(ctx, "POST", "/kura/v1/accounts", "", map[string]any{
+    	if err := client.Call(ctx, "POST", "/kura/v1/accounts", "0198a2c4-7d10-7000-8000-0000000000a4", map[string]any{
     		"ledger_id": ledger.ID, "alias": "@liquidacao", "external_id": "liquidacao",
     		"name": "Liquidação", "normal_side": "debit",
     	}, &settlement); err != nil {
     		return err
     	}
-    	if err := client.Call(ctx, "POST", "/kura/v1/accounts", "", map[string]any{
+    	if err := client.Call(ctx, "POST", "/kura/v1/accounts", "0198a2c4-7d10-7000-8000-0000000000a5", map[string]any{
     		"ledger_id": ledger.ID, "alias": "@cliente-42", "external_id": "cliente-42",
     		"name": "Acme Ltda", "holder_id": holder.ID,
     	}, &customer); err != nil {
@@ -393,5 +400,5 @@ Usa o cliente de [Token e DPoP](/integracao/kura/token-e-dpop#o-cliente-completo
 </Tabs>
 
 <Note>
-A chave de idempotência está fixa só para o exemplo. No seu sistema, gere um UUID por operação e grave-o antes de chamar. Veja [Repetição e erros](/integracao/kura/repeticao-e-erros).
+As chaves estão fixas só para o exemplo. No seu sistema, gere um UUID por operação e grave-o antes de chamar. Veja [Repetição e erros](/integracao/kura/repeticao-e-erros).
 </Note>

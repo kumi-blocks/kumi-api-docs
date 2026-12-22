@@ -60,7 +60,7 @@ sequenceDiagram
     Os saldos das pernas são travados com `FOR UPDATE`, ordenados por conta, ativo e chave, o que evita deadlock entre lançamentos. Um saldo que nunca foi usado é criado na hora. Cada perna soma ou subtrai do `posted` conforme o lado normal da conta e sobe a `version` do saldo em um. No fim, cada saldo passa pelo piso: o disponível (`posted` menos `on_hold`) só pode ficar abaixo do que estava se ainda ficar acima do piso (zero, ou o limite de cheque especial). Sem fundos, é `KURA-0001` e nada é lançado.
   </Step>
   <Step title="Gravação">
-    `SaveTransaction` insere, no mesmo banco, a `transactions` (id UUIDv7, `created_at` do relógio do processo), o `external_id` em `transaction_external_ids` (único por tenant; repetido é `KUMI-0006`), as `entries`, uma `operations` por entrada com os saldos antes e depois e a versão, e atualiza os `balances`. A atualização confere a versão esperada, então um saldo que mudou debaixo da trava é erro.
+    `SaveTransaction` insere, no mesmo banco, a `transactions` (id UUIDv7, `created_at` do relógio do processo), o `external_id` em `transaction_external_ids` (único por tenant; repetido é `KURA-0025`), as `entries`, uma `operations` por entrada com os saldos antes e depois e a versão, e atualiza os `balances`. A atualização confere a versão esperada, então um saldo que mudou debaixo da trava é erro.
   </Step>
   <Step title="Evento">
     Ainda na mesma transação, o Kura grava na `outbox` o evento `kura.transaction.created.v1` do tópico `kura.transaction.v1`, com o corpo da transação e os headers de trace e de ator (`user` ou `app`, vindo do token).
@@ -85,7 +85,7 @@ sequenceDiagram
 | Mesma chave ainda em andamento | `409` `KUMI-0009` |
 | Pernas que não fecham, conta bloqueada ou fechada, ativo, ledger ou rota desconhecidos | `422` `KURA-0004`, `KURA-0002`, `KURA-0016`, `KURA-0009`, `KURA-0014`, `KURA-0010` |
 | Sem saldo | `422` `KURA-0001` |
-| `external_id` já usado | `409` `KUMI-0006` |
+| `external_id` já usado | `409` `KURA-0025` |
 | Deadlock ou falha de serialização | o Kura repete a transação até 3 vezes; depois, `409` `KUMI-0006` |
 
 ## Do evento à leitura
@@ -115,7 +115,7 @@ sequenceDiagram
   alt a projeção alcançou a version
     Q-->>C: 200 com o saldo
   else ainda não
-    Q-->>C: 409 KUMI-0006 com Retry-After 1
+    Q-->>C: 409 KURA-0026 com Retry-After 1
   end
 ```
 
@@ -129,7 +129,7 @@ sequenceDiagram
 As leituras são `GET` da `query-api` e respondem do modelo de leitura. Sem cuidado, uma leitura logo depois da escrita pode ver a versão anterior, ou `404` para um recurso recém criado. Há duas saídas:
 
 1. **Use o corpo da resposta da escrita.** Ele já é o resultado, com as versões.
-2. **Mande `min_version`.** Passe a `version` que a escrita devolveu: a de uma entrada para ler o saldo (`GET /kura/v1/accounts/{account_id}/balances/{asset}`) ou o extrato, a da transação (`1`, que cresce a cada estorno) para `GET /kura/v1/transactions/{transaction_id}`. Se a projeção ainda não chegou lá, a resposta é `409` `KUMI-0006` com `Retry-After: 1`. Repita depois desse intervalo. Com `min_version` e recurso ainda não projetado, a resposta também é `409`, não `404`.
+2. **Mande `min_version`.** Passe a `version` que a escrita devolveu: a de uma entrada para ler o saldo (`GET /kura/v1/accounts/{account_id}/balances/{asset}`) ou o extrato, a da transação (`1`, que cresce a cada estorno) para `GET /kura/v1/transactions/{transaction_id}`. Se a projeção ainda não chegou lá, a resposta é `409` `KURA-0026` com `Retry-After: 1`. Repita depois desse intervalo. Com `min_version` e recurso ainda não projetado, a resposta também é `409`, não `404`.
 
 `GET .../balances/{asset}` aceita ainda `at` (RFC 3339) para o saldo naquele instante. Junto com `min_version`, a projeção precisa alcançar a versão primeiro, e a `version` da resposta pode ser menor que a pedida.
 

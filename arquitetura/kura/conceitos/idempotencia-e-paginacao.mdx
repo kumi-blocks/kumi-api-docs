@@ -15,8 +15,8 @@ Uma chamada de escrita pode falhar no meio do caminho sem que o cliente saiba se
 |---|---|
 | Lançar (`POST /kura/v1/transactions`), estornar, criar, capturar e cancelar hold, agendar transação | Obrigatório. Sem ele, `400` `KUMI-0007`, antes de o corpo ser lido |
 | Cancelar um agendamento | Opcional. Sem chave, o segundo cancel recebe `409` `KURA-0024` |
-| Criar ledger, ativo, conta, titular, rota, pacote de tarifas, e os `PATCH` e `PUT` desses | O header é aceito mas não é usado. A unicidade (`alias`, `external_id`, nome do ledger) é que barra a repetição, com `409` `KUMI-0006` |
-| Leituras (`GET`) | Não usam |
+| Criar ledger, ativo, conta, titular e rota, publicar pacote de tarifas, e os `PATCH`, `PUT` e `DELETE` desses | Opcional, com a mesma regra. Sem chave, a unicidade (`alias`, `external_id`, nome, código, documento) barra a segunda criação com `409` `KURA-0025`, e repetir um `PUT` de rota ou de tarifas publica outra versão |
+| Leituras (`GET`) e a simulação de tarifas | Não usam |
 
 A chave é um texto de 1 a 255 caracteres. A recomendação do contrato é um UUIDv7 gerado pelo cliente, guardado junto da operação antes de chamar.
 
@@ -41,7 +41,7 @@ flowchart TD
   F -- "5xx, ou KUMI-0006" --> I["Desfaz tudo e não guarda nada"]
 ```
 
-Os passos, em `internal/ledger/command/idempotency.go` e `internal/ledger/adapters/postgres/idempotency.go`:
+Os passos, em `internal/idempotency`, valem para todos os módulos. Catálogo, titulares, tarifas e ledger têm schemas separados no mesmo banco, então a escrita de qualquer um e a linha de `idempotency_keys` (do schema `ledger`) entram na mesma transação:
 
 1. Tudo acontece na transação de banco da operação. A chave é reivindicada com `pg_try_advisory_xact_lock`, uma trava por (tenant, operação, chave) que vale até o fim da transação. Se outra requisição com a mesma chave está em andamento, a trava falha e a resposta é `409` `KUMI-0009`, na hora. O cliente deve esperar e repetir.
 2. Com a trava, o Kura lê a linha de `idempotency_keys` (só vale se tem resposta e `expires_at` ainda não passou). Se existe e o hash é outro, é `422` `KUMI-0008`: um erro do cliente, porque uma chave nunca serve para duas operações. Se o hash é o mesmo, devolve o status e o corpo da primeira vez, com `Idempotent-Replayed: true`. Nada é lançado de novo.
@@ -52,6 +52,7 @@ O que é guardado:
 | Resultado da primeira execução | O que acontece | Repetir com a mesma chave |
 |---|---|---|
 | Sucesso (`2xx`) | Guarda o status e o corpo | Devolve a mesma resposta |
+| Titular criado ou alterado | Guarda só o id | Devolve o titular como está agora. Nome e documento ficam só na tabela `holders` |
 | Erro de negócio `4xx` (`KURA-*`, `KUMI-0001`, `KUMI-0005`...) | Desfaz o savepoint (nada é lançado), guarda o erro e confirma | Devolve o mesmo erro, com `Idempotent-Replayed: true` |
 | `KUMI-0009` ou `KUMI-0006` | Desfaz tudo e não guarda | Executa de novo |
 | `5xx` ou erro de infraestrutura | Desfaz tudo e não guarda | Executa de novo |
@@ -64,7 +65,7 @@ Um erro de negócio guardado volta igual na repetição, mesmo que a situação 
 
 Uma exceção: o commit ou cancel de um hold vencido grava a expiração (o hold vira `canceled` com `cancel_reason: expired`) e responde `KURA-0003`. Aqui a mudança é gravada junto do erro guardado.
 
-A resposta guardada vale por **7 dias** (`DefaultIdempotencyRetention`, em `internal/ledger/adapters/postgres/store.go`). Depois do prazo, a linha é ignorada na leitura e substituída no próximo uso da chave.
+A resposta guardada vale por **7 dias** (`DefaultRetention`, em `internal/idempotency/postgres`). Depois do prazo, a linha é ignorada na leitura, e o worker `KURA_WORKERS=holds` a apaga, em uma rodada por tenant a cada 10 minutos.
 
 ### Tentativas
 
@@ -72,8 +73,9 @@ A resposta guardada vale por **7 dias** (`DefaultIdempotencyRetention`, em `inte
 |---|---|
 | Sem resposta, `500`, `503` | Sim, com a mesma chave e o mesmo corpo |
 | `409` `KUMI-0009` | Sim, com a mesma chave, depois de um intervalo |
-| `409` `KUMI-0006` de concorrência (`transaction aborted by concurrent updates`) | Sim, com a mesma chave. O Kura já repete a transação até 3 vezes antes de devolver |
-| `409` `KUMI-0006` por `external_id` já usado | Não: o identificador está em uso por outro recurso |
+| `409` `KUMI-0006`: perdeu para escritas ao mesmo tempo | Sim, com a mesma chave. Nada foi gravado. O Kura já repete a transação até 3 vezes antes de devolver |
+| `409` `KURA-0025`: valor único já usado | Não: o identificador está em uso por outro recurso |
+| `409` `KURA-0026`: a leitura não chegou ao `min_version` | Sim, depois do `Retry-After` |
 | `429` `KUMI-0012` | Sim, depois do `Retry-After` |
 | Outro `4xx` | Não: corrija o pedido, e use chave nova |
 
@@ -117,13 +119,13 @@ sequenceDiagram
   alt a projeção alcançou
     Q-->>C: 200 com o saldo
   else atrasada
-    Q-->>C: 409 KUMI-0006 com Retry-After 1
+    Q-->>C: 409 KURA-0026 com Retry-After 1
     C->>Q: repete depois de 1 segundo
     Q-->>C: 200 com o saldo
   end
 ```
 
-Sem `min_version`, um `GET` logo depois da escrita responde o que a projeção tem: a versão anterior, ou `404` para um recurso recém criado. Com `min_version`, a projeção só responde se tiver chegado àquela versão. Senão a resposta é `409` `KUMI-0006` com `Retry-After: 1`. Um recurso ainda não projetado, pedido com `min_version`, também é `409`, não `404`.
+Sem `min_version`, um `GET` logo depois da escrita responde o que a projeção tem: a versão anterior, ou `404` para um recurso recém criado. Com `min_version`, a projeção só responde se tiver chegado àquela versão. Senão a resposta é `409` `KURA-0026` com `Retry-After: 1`. Um recurso ainda não projetado, pedido com `min_version`, também é `409`, não `404`.
 
 A `version` que importa depende do recurso:
 
@@ -140,10 +142,10 @@ Com `at`, `GET .../balances` e `GET .../balances/{asset}` respondem o saldo no i
 
 | Assunto | Pacote |
 |---|---|
-| Hash, savepoint e replay | `internal/ledger/command/idempotency.go` |
-| Trava e tabela de chaves | `internal/ledger/adapters/postgres/idempotency.go` e `migrations/ledger` |
+| Hash, savepoint e replay | `internal/idempotency` |
+| Trava, tabela de chaves e limpeza | `internal/idempotency/postgres` e `migrations/ledger` |
 | `KUMI-0007` antes do corpo | `internal/platform/httpkit/operation.go` |
-| `Idempotent-Replayed` | `internal/ledger/httpapi` |
+| `Idempotent-Replayed` | `internal/platform/httpkit/request.go` |
 | Cursor | `page`, em `libs/kumi-core` |
 | `min_version` e `Retry-After` | `internal/projection/query` e `internal/platform/httpkit/request.go` |
 

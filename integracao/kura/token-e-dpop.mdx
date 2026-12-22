@@ -97,6 +97,7 @@ Defina `KUMI_CLIENT_ID` e `KUMI_CLIENT_SECRET` no ambiente do servidor.
     const TOKEN_URL = "https://auth.kumi.dev/api/login/oauth/access_token";
     const API_URL = "https://api.kumi.dev";
     const MAX_ATTEMPTS = 5;
+    const RETRYABLE_CONFLICTS = ["KUMI-0006", "KUMI-0009", "KURA-0026"];
 
     const SCOPES = [
       "kura:ledgers:write",
@@ -227,15 +228,13 @@ Defina `KUMI_CLIENT_ID` e `KUMI_CLIENT_SECRET` no ambiente do servidor.
           continue;
         }
         const retryAfter = response.headers.get("Retry-After");
-        if (last || !isRetryable(error, retryAfter, options.idempotencyKey)) throw error;
+        if (last || !isRetryable(error)) throw error;
         await wait(attempt, retryAfter);
       }
     }
 
-    function isRetryable(error: KumiError, retryAfter: string | null, idempotencyKey?: string): boolean {
-      if (error.status === 429 || error.status >= 500) return true;
-      if (error.code === "KUMI-0009") return true;
-      return error.code === "KUMI-0006" && (retryAfter !== null || idempotencyKey !== undefined);
+    function isRetryable(error: KumiError): boolean {
+      return error.status === 429 || error.status >= 500 || RETRYABLE_CONFLICTS.includes(error.code);
     }
 
     function readCode(text: string): string {
@@ -459,7 +458,7 @@ Defina `KUMI_CLIENT_ID` e `KUMI_CLIENT_SECRET` no ambiente do servidor.
     			continue
     		}
     		retryAfter := header.Get("Retry-After")
-    		if last || !isRetryable(status, problem.Code, retryAfter, idempotencyKey) {
+    		if last || !isRetryable(status, problem.Code) {
     			return &Error{Status: status, Code: problem.Code, Body: string(raw)}
     		}
     		if err := wait(ctx, attempt, retryAfter); err != nil {
@@ -494,11 +493,12 @@ Defina `KUMI_CLIENT_ID` e `KUMI_CLIENT_SECRET` no ambiente do servidor.
     	return response.StatusCode, response.Header, raw, err
     }
 
-    func isRetryable(status int, code, retryAfter, idempotencyKey string) bool {
-    	if status == http.StatusTooManyRequests || status >= 500 || code == "KUMI-0009" {
+    func isRetryable(status int, code string) bool {
+    	switch code {
+    	case "KUMI-0006", "KUMI-0009", "KURA-0026":
     		return true
     	}
-    	return code == "KUMI-0006" && (retryAfter != "" || idempotencyKey != "")
+    	return status == http.StatusTooManyRequests || status >= 500
     }
 
     func wait(ctx context.Context, attempt int, retryAfter string) error {

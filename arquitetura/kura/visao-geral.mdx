@@ -17,7 +17,7 @@ O `RUN_MODE` escolhe se o processo roda API, workers ou os dois. Dentro de cada 
 | `core-kura-query-api` | `KURA_API_SURFACES=query` | As rotas de leitura: todo `GET`, lidas do schema `read` |
 | `core-kura-outbox-worker` | `KURA_WORKERS=relay` | Publica a outbox de cada tenant no Redpanda |
 | `core-kura-projector-worker` | `KURA_WORKERS=projector` | Consome os tópicos e grava o modelo de leitura |
-| `core-kura-holds-worker` | `KURA_WORKERS=holds` | Cancela os holds vencidos e devolve o saldo |
+| `core-kura-holds-worker` | `KURA_WORKERS=holds` | Cancela os holds vencidos e devolve o saldo. Apaga as chaves de idempotência vencidas |
 | `core-kura-scheduler-worker` | `KURA_WORKERS=scheduler` | Lança as transações agendadas na data |
 | `core-kura-closing-worker` | `KURA_WORKERS=closing` | Fecha cada dia de cada ledger e publica o relatório |
 | `core-kura-partitions-worker` | `KURA_WORKERS=partitions` | Cria as partições mensais à frente do relógio |

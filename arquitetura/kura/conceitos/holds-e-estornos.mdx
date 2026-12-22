@@ -32,7 +32,7 @@ O hold nasce `pending` e é liquidado uma vez só: `committed` ou `canceled`. Um
 
 ### Reservar
 
-O corpo traz `ledger_id`, `account_id`, `asset`, `amount`, e, opcionalmente, `balance_key`, `external_id`, `description`, `metadata` e `expires_at` (que precisa estar no futuro). Sem `expires_at`, o hold não expira. Reservar grava uma transação interna do tipo `hold` com uma `operation` sem `entry`, que registra `on_hold` antes e depois e sobe a versão do saldo. Essa transação interna não vira evento `kura.transaction.*`: quem anuncia a nova versão do saldo é o evento do hold. O `external_id` é único por tenant entre os holds (`KUMI-0006` se repetir).
+O corpo traz `ledger_id`, `account_id`, `asset`, `amount`, e, opcionalmente, `balance_key`, `external_id`, `description`, `metadata` e `expires_at` (que precisa estar no futuro). Sem `expires_at`, o hold não expira. Reservar grava uma transação interna do tipo `hold` com uma `operation` sem `entry`, que registra `on_hold` antes e depois e sobe a versão do saldo. Essa transação interna não vira evento `kura.transaction.*`: quem anuncia a nova versão do saldo é o evento do hold. O `external_id` é único por tenant entre os holds (`KURA-0025` se repetir).
 
 ### Capturar
 

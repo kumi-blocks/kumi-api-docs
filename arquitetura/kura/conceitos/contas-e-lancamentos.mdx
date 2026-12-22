@@ -55,7 +55,7 @@ stateDiagram-v2
 - Para encerrar, o `posted` de todo saldo tem de ser zero e a conta não pode ter hold `pending`. Senão, `KURA-0017`. O Kura trava os saldos da conta durante a conferência.
 - `allow_overdraft` (padrão `false`) permite que o saldo fique abaixo de zero. O limite vem de `PUT /kura/v1/accounts/{account_id}/balances/{asset}` (escopo `kura:limits:write`) e só vale para conta com `allow_overdraft`. Sem limite, o saldo pode descer sem fim.
 
-As mudanças de conta (`PATCH`) e do catálogo em geral não usam a chave de idempotência: o servidor aceita o header, mas não o usa. Repetir um `POST /accounts` esbarra na unicidade de `alias` ou de `external_id` (`409`, `KUMI-0006`).
+Nas mudanças de conta e do catálogo a [chave de idempotência](/arquitetura/kura/conceitos/idempotencia-e-paginacao) é opcional. Sem ela, repetir um `POST /accounts` esbarra na unicidade de `alias` ou de `external_id` (`409`, `KURA-0025`).
 
 ## Lançamento: pernas que fecham em zero
 

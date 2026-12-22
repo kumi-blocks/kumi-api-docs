@@ -11,15 +11,15 @@ Uma chamada pode falhar sem que você saiba se ela foi executada: a rede caiu, o
 |---|---|---|
 | O que identifica | Esta tentativa de operação e suas repetições | O objeto no seu sistema: o pedido, o depósito, a conta |
 | Onde vai | Cabeçalho | Corpo |
-| Se repetir | Devolve a resposta original, sem lançar de novo | `409` `KUMI-0006`: já existe |
+| Se repetir | Devolve a resposta original, sem gravar de novo | `409` `KURA-0025`: já existe |
 | Por quanto tempo vale | 7 dias | Sempre |
-| Obrigatório | Ao lançar, estornar e agendar transações, e ao criar, capturar e cancelar holds | Não, mas envie sempre |
+| Obrigatório | Ao lançar, estornar e agendar transações, e ao criar, capturar e cancelar holds. Nas outras escritas é opcional, mas envie sempre | Não, mas envie sempre |
 
 Use os dois em toda transação. A chave torna a repetição segura, e o `external_id` impede um lançamento duplo depois dos 7 dias e serve para encontrar a transação depois.
 
-Ao criar ledger, ativo, titular e conta, a chave não tem efeito. Quem impede a duplicata é o que é único: o nome do ledger, o código do ativo, o documento do titular, o `alias` e o `external_id` da conta.
+A chave vale do mesmo jeito em toda escrita. Ao criar ledger, ativo, titular ou conta com ela, repetir uma chamada sem resposta devolve o que foi criado, com o `id`. Sem ela, a repetição é `409` `KURA-0025`, porque o nome do ledger, o código do ativo, o documento do titular, o `alias` e o `external_id` da conta são únicos.
 
-## Lançar com segurança
+## Escrever com segurança
 
 <Steps>
   <Step title="Grave antes de chamar">
@@ -32,13 +32,15 @@ Ao criar ledger, ativo, titular e conta, a chave não tem efeito. Quem impede a 
     Repita com a **mesma chave** e o **mesmo corpo**, e com uma prova DPoP nova. Se a primeira tentativa foi executada, você recebe a resposta dela, com o cabeçalho `Idempotent-Replayed: true`.
   </Step>
   <Step title="Grave o resultado">
-    Guarde o `id` da transação e marque a operação como concluída.
+    Guarde o `id` da resposta e marque a operação como concluída.
   </Step>
 </Steps>
 
 <Warning>
-Uma recusa de negócio também fica guardada na chave. Se a transação foi recusada por falta de saldo (`KURA-0001`) e o saldo entrou depois, repetir com a mesma chave devolve a mesma recusa. Para tentar de novo, use uma chave nova.
+Uma recusa também fica guardada na chave. Se a transação foi recusada por falta de saldo (`KURA-0001`) e o saldo entrou depois, repetir com a mesma chave devolve a mesma recusa. Para tentar de novo, use uma chave nova.
 </Warning>
+
+Ao criar ou alterar um titular, a repetição devolve o titular como está agora: o Kura não guarda cópia dos dados dele junto da chave.
 
 A mesma chave com outro corpo é `422` `KUMI-0008`. Isso indica um erro no seu código: uma chave nunca serve para duas operações.
 
@@ -52,7 +54,7 @@ A mesma chave com outro corpo é `422` `KUMI-0008`. Isso indica um erro no seu c
 
 As listas vêm da mesma cópia de leitura dos saldos: algo criado há menos de 1 segundo pode ainda não aparecer.
 
-As listas de ledgers e de titulares não filtram por nome nem por documento. Guarde o `id` deles assim que a criação responder.
+As listas de ledgers e de titulares não filtram por nome nem por documento. Guarde o `id` deles assim que a criação responder. Se a resposta se perdeu, repita a criação com a mesma chave para receber o `id`.
 
 ## O formato do erro
 
@@ -86,8 +88,8 @@ Com a mesma chave, o mesmo corpo e uma prova nova.
 | Sem resposta, `500` `KUMI-0014` ou `503` `KUMI-0015` | Espere um tempo que cresce a cada tentativa, com variação aleatória |
 | `429` `KUMI-0012`: acima do limite | Espere os segundos de `Retry-After`. O limite é da organização, somando todos os apps dela |
 | `409` `KUMI-0009`: a mesma chave ainda está em execução | Espere e repita |
-| `409` `KUMI-0006` com `Retry-After`, em uma leitura com `min_version` | Espere esses segundos e leia de novo |
-| `409` `KUMI-0006` em uma transação | Pode ser disputa com outra transação ou `external_id` já usado. Repita poucas vezes. Se continuar, procure a transação pelo `external_id` |
+| `409` `KURA-0026`: a leitura ainda não chegou ao `min_version` | Espere os segundos de `Retry-After` e leia de novo |
+| `409` `KUMI-0006`: disputa com outras escritas | Nada foi gravado. Espere um tempo curto e aleatório e repita |
 | `401` `KUMI-0002` | Peça outro token e repita uma vez. Se continuar, veja [quando o token é recusado](/integracao/kura/token-e-dpop#quando-o-token-é-recusado) |
 
 Limite o número de tentativas. Quando elas acabarem, deixe a operação pendente no seu banco e retome-a depois com a mesma chave.
@@ -101,8 +103,9 @@ Limite o número de tentativas. Quando elas acabarem, deixe a operação pendent
 | `401` `KUMI-0013` | A sua organização não está ativa |
 | `403` `KUMI-0004` | O token não tem o escopo da rota. Confira os escopos do app e os do pedido do token |
 | `403` `KUMI-0003` | A sua organização não contratou o produto |
+| `403` `KUMI-0016` | O uso do Kura está bloqueado para a sua organização |
 | `403` `KUMI-0017` | A licença da instalação venceu |
-| `409` `KUMI-0006` ao criar ledger, ativo, titular ou conta | Já existe. Se você repetiu uma chamada sem resposta, a primeira foi executada |
+| `409` `KURA-0025` | Um valor único já está em uso: nome, código, documento, `alias` ou `external_id`. O recurso já existe |
 | `422` `KUMI-0008` | A chave já foi usada com outro corpo |
 
 ### Recusas de negócio ao lançar

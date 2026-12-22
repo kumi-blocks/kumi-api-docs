@@ -24,7 +24,7 @@ Confira cada item antes de abrir a integração para os seus clientes.
 ## Dinheiro
 
 - Os valores são inteiros na menor unidade, do banco até a API, sem ponto flutuante.
-- A chave de idempotência e o corpo são gravados antes da primeira tentativa.
+- Toda escrita leva uma chave de idempotência, gravada com o corpo antes da primeira tentativa.
 - Toda transação leva um `external_id` do seu sistema.
 - Uma operação sem resposta fica pendente e é retomada com a mesma chave.
 - Falta de saldo e conta bloqueada têm um caminho no seu produto, sem repetição automática.
