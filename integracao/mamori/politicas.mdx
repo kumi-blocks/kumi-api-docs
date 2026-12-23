@@ -117,7 +117,7 @@ Uma política tem até 100 regras e 50 limites.
 
 ## 2. Publicar
 
-O rascunho não decide nada. Uma pessoa o publica pelo console, em **Publish**, com o escopo `mamori:policies:publish` e o segundo fator recente.
+O rascunho não decide nada. Se o contexto já recebe transações, [simule o rascunho](/integracao/mamori/simulacoes) antes, para ver o que mudaria. Uma pessoa o publica pelo console, em **Publish**, com o escopo `mamori:policies:publish` e o segundo fator recente.
 
 `POST /mamori/v1/policies/0198a2c4-0000-7000-8000-0000000000f1/publish`
 
@@ -355,4 +355,4 @@ O conteúdo da versão 1 é publicado de novo como versão 3. `published_version
 }
 ```
 
-Um `allow` aqui não garante a próxima decisão, porque outra transação pode usar o limite antes. Não use essa rota no lugar da decisão. Ela avalia a versão publicada, não o rascunho.
+Um `allow` aqui não garante a próxima decisão, porque outra transação pode usar o limite antes. Não use essa rota no lugar da decisão. Ela avalia a versão publicada, não o rascunho. Para testar o rascunho, use uma [simulação](/integracao/mamori/simulacoes).

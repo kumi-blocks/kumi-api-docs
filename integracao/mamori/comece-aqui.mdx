@@ -31,7 +31,7 @@ O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger o
     O que repetir, com que chave, e o que fazer sem resposta. Veja [Repetição e erros](/integracao/mamori/repeticao-e-erros).
   </Step>
   <Step title="Começar a bloquear">
-    Primeiro observar, depois bloquear. Veja [De observar a bloquear](/integracao/mamori/modos).
+    Primeiro observar, depois [simular](/integracao/mamori/simulacoes) e bloquear. Veja [De observar a bloquear](/integracao/mamori/modos).
   </Step>
   <Step title="Ir para produção">
     Confira a [lista antes de produção](/integracao/mamori/producao).
@@ -49,6 +49,7 @@ O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger o
 | Modo (`mode`) | `advisory` observa, `enforce` bloqueia, `off` não avalia nada |
 | Decisão (`decision`) | A resposta a uma transação. Só o campo `outcome` diz o que fazer |
 | Revisão (`review`) | A espera de uma transação que uma pessoa precisa aprovar ou recusar |
+| Simulação (`simulation`) | O teste de um rascunho nas transações que um contexto já recebeu |
 | Reserva | O valor que uma decisão `allow` ocupa nos limites até ser confirmada, liberada ou vencer |
 | App | A identidade do seu servidor na Kumi |
 
@@ -57,10 +58,10 @@ O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger o
 | Quem | O que faz | Escopo |
 |---|---|---|
 | O seu app | Pede decisões, confirma, libera e avalia sem reservar | `mamori:decisions:write` |
-| Uma pessoa ou um app | Escreve o rascunho de uma política | `mamori:policies:write` |
+| Uma pessoa ou um app | Escreve o rascunho de uma política e pede uma simulação dele | `mamori:policies:write` |
 | Uma pessoa, com o segundo fator recente | Publica e reverte políticas, e escolhe a política e o modo de um contexto | `mamori:policies:publish` |
 | Uma pessoa ou um app | Lê políticas, versões e contextos | `mamori:policies:read` |
-| Uma pessoa ou um app | Lê as decisões e a fila de revisões de todos os apps da organização | `mamori:decisions:read` |
+| Uma pessoa ou um app | Lê as decisões e a fila de revisões de todos os apps da organização, e as simulações | `mamori:decisions:read` |
 | Uma pessoa, com o segundo fator | Aprova ou recusa uma decisão em revisão | `mamori:reviews:write` |
 
 O Mamori separa os dois lados: quem pede a decisão não muda a regra, e nenhuma pessoa pede decisões no lugar do app. Um app que chama uma rota de publicar recebe `403` `KUMI-0004`, mesmo que o rascunho seja dele.

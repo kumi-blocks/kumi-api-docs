@@ -59,6 +59,7 @@
               "integracao/mamori/revisoes",
               "integracao/mamori/repeticao-e-erros",
               "integracao/mamori/modos",
+              "integracao/mamori/simulacoes",
               "integracao/mamori/producao"
             ]
           }

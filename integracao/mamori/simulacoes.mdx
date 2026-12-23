@@ -1,0 +1,263 @@
+---
+title: "Simular antes de publicar"
+description: "Como testar o rascunho de uma política nas decisões que já passaram: pedir a simulação, esperar o fim, ler o relatório e saber o que ele não diz."
+---
+
+Uma simulação passa o rascunho de uma política pelas transações que um contexto já recebeu. Ela responde quantas decisões mudariam, quanto elas somam e por qual regra ou limite.
+
+Use-a antes de publicar uma regra nova, de mudar um teto ou de passar um contexto para `enforce`. A simulação não muda nenhuma decisão, nenhum contador e nenhum limite.
+
+No console, isto está em **Transaction control**, em **Policies**. Esta página mostra as mesmas operações pela API. Os ids, as datas e os valores são ilustrativos.
+
+## O caminho recomendado
+
+<Steps>
+  <Step title="Observe em advisory">
+    A simulação só conhece o que o contexto já recebeu. Ligue-o em `advisory` por algumas semanas, com a confirmação e a liberação já no seu servidor. Se você ainda não tem regras, publique uma política com as listas `rules` e `limits` vazias: o Mamori guarda os pedidos do mesmo jeito.
+  </Step>
+  <Step title="Escreva o rascunho">
+    Crie a política ou mude o rascunho da que já existe. O rascunho não decide nada até ser publicado.
+  </Step>
+  <Step title="Simule em enforce">
+    Leia o que passaria a ser recusado e o que iria para uma pessoa. Ajuste o rascunho e simule de novo até o resultado ser o que você quer.
+  </Step>
+  <Step title="Publique o que você simulou">
+    Publique com a `policy.revision` que a simulação mostra. Se alguém mudou o rascunho depois, a resposta é `409` `MAMORI-0003`.
+  </Step>
+  <Step title="Passe para enforce">
+    Troque o modo do contexto, como em [De observar a bloquear](/integracao/mamori/modos).
+  </Step>
+</Steps>
+
+<Warning>
+Publicar vale na hora para todos os contextos que usam a política. Se um deles já está em `enforce`, a próxima decisão dele já bloqueia com as regras novas. Uma simulação cobre um contexto só: faça uma para cada um.
+</Warning>
+
+## Quem pode
+
+| Para | Quem | Escopo |
+|---|---|---|
+| Pedir uma simulação | Pessoa, com o segundo fator, ou app | `mamori:policies:write` |
+| Listar simulações e ler o relatório | Pessoa ou app | `mamori:decisions:read` |
+
+Ler pede o escopo das decisões porque o relatório mostra transações. Quem pede e também lê precisa dos dois. O segundo fator de quem pede pode ser dispensado pela sua organização.
+
+## 1. Pedir
+
+`POST /mamori/v1/simulations`
+
+```json Corpo
+{
+  "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "context": "pix-out",
+  "mode": "enforce",
+  "from": "2026-12-01T00:00:00-03:00",
+  "to": "2026-12-22T00:00:00-03:00"
+}
+```
+```json Resposta 202
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000e1",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "revision": 4
+  },
+  "context": "pix-out",
+  "mode": "enforce",
+  "from": "2026-12-01T03:00:00.000Z",
+  "to": "2026-12-22T03:00:00.000Z",
+  "status": "pending",
+  "evaluated": 0,
+  "requested_by": "0198a2c4-0000-7000-8000-0000000000a7",
+  "created_at": "2026-12-22T13:00:00.000Z"
+}
+```
+
+| Campo | O que enviar |
+|---|---|
+| `policy_id` | A política dona do rascunho. Ela não precisa estar publicada nem ligada ao contexto |
+| `context` | O fluxo de onde vêm as transações. Um nome sem transações no período não é erro: o relatório vem com `decisions` 0 |
+| `mode` | O modo em que o rascunho estaria: `enforce`, o padrão, ou `advisory` |
+| `from` | O primeiro instante do período |
+| `to` | O primeiro instante que já fica de fora, até 92 dias depois do `from`. Sem ele, vale o instante do pedido. Não pode estar no futuro |
+
+O rascunho é copiado no pedido. Mudá-lo depois não muda uma simulação que já foi pedida.
+
+A sua organização tem uma simulação aberta por vez. Outro pedido antes do fim responde `409` `MAMORI-0013`. Não há como cancelar: espere a que está aberta terminar.
+
+Esta rota não usa `Idempotency-Key`. Se a resposta não chegou, leia a [lista](#a-lista) antes de pedir de novo.
+
+## 2. Esperar o fim
+
+A simulação roda depois da resposta e pode esperar outra terminar. Leia `GET /mamori/v1/simulations/0198a2c4-0000-7000-8000-0000000000e1` a cada poucos segundos, até o `status` ser `done` ou `failed`.
+
+| `status` | O que quer dizer |
+|---|---|
+| `pending` | Ainda não começou |
+| `running` | Está rodando. `evaluated` mostra quantas decisões já leu |
+| `done` | Terminou, e o `report` está na resposta |
+| `failed` | Não terminou. `failure` diz por quê |
+
+O `evaluated` conta também as decisões de antes do período, que só enchem os limites. Por isso, ele pode ser maior que o `decisions` do relatório. Se a simulação recomeça, ele volta a zero.
+
+### Quando falha
+
+| `failure` | O que aconteceu | O que fazer |
+|---|---|---|
+| `too_large` | O período tem mais contas, grupos ou ativos do que uma simulação guarda na memória | Peça um período mais curto |
+| `internal` | A simulação não conseguiu terminar em 5 tentativas | Peça de novo. Se repetir, informe o `id` ao suporte |
+
+## 3. Ler o relatório
+
+```json Resposta 200
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000e1",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "revision": 4
+  },
+  "context": "pix-out",
+  "mode": "enforce",
+  "from": "2026-12-01T03:00:00.000Z",
+  "to": "2026-12-22T03:00:00.000Z",
+  "status": "done",
+  "evaluated": 1962,
+  "requested_by": "0198a2c4-0000-7000-8000-0000000000a7",
+  "created_at": "2026-12-22T13:00:00.000Z",
+  "finished_at": "2026-12-22T13:00:09.000Z",
+  "report": {
+    "decisions": 1840,
+    "changed": 2,
+    "assets": [
+      {
+        "asset": "BRL",
+        "decisions": 1840,
+        "changed": 2,
+        "verdicts": [
+          { "from": "allow", "to": "allow", "count": 1830, "amount": "27450000" },
+          { "from": "allow", "to": "deny", "count": 2, "amount": "930000" },
+          { "from": "deny", "to": "deny", "count": 8, "amount": "1360000" }
+        ],
+        "largest": [
+          {
+            "decision_id": "0198a2c4-0000-7000-8000-0000000000d5",
+            "decided_at": "2026-12-15T17:20:00.000Z",
+            "amount": "480000",
+            "from": "allow",
+            "to": "deny",
+            "findings": [
+              {
+                "kind": "limit",
+                "code": "conta-por-dia",
+                "effect": "deny",
+                "reason": "exceeded"
+              }
+            ]
+          },
+          {
+            "decision_id": "0198a2c4-0000-7000-8000-0000000000d6",
+            "decided_at": "2026-12-18T14:05:00.000Z",
+            "amount": "450000",
+            "from": "allow",
+            "to": "deny",
+            "findings": [
+              {
+                "kind": "limit",
+                "code": "conta-por-dia",
+                "effect": "deny",
+                "reason": "exceeded"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "kind": "limit",
+        "code": "conta-por-noite",
+        "effect": "deny",
+        "reason": "exceeded",
+        "count": 8
+      },
+      {
+        "kind": "limit",
+        "code": "conta-por-dia",
+        "effect": "deny",
+        "reason": "exceeded",
+        "count": 2
+      }
+    ]
+  }
+}
+```
+
+Neste exemplo, o rascunho recusaria duas transações que na época passaram, no total de R\$ 9.300,00. As duas estouram o limite `conta-por-dia`.
+
+| Campo | O que diz |
+|---|---|
+| `decisions` | As decisões tomadas no período |
+| `changed` | As que teriam outro `verdict` |
+| `assets` | O mesmo, por ativo. Valores de ativos diferentes nunca se somam |
+| `assets[].verdicts` | Do `verdict` da época (`from`) para o do rascunho (`to`), com a quantidade e a soma dos valores. As que não mudam também aparecem |
+| `assets[].largest` | As decisões que mudam, da de maior valor para a de menor, até 10 por ativo, com o que o rascunho diz de cada uma |
+| `findings` | Quantas vezes cada regra e cada limite do rascunho pesou, em todas as decisões do período |
+
+Leia nesta ordem:
+
+1. **`allow` para `deny`.** É o que os seus clientes passariam a sentir. Abra as maiores com `GET /mamori/v1/decisions/{decision_id}` e confira se deviam mesmo ser recusadas.
+2. **Para `review`.** Divida a quantidade pelos dias do período: são as revisões por dia que a sua equipe receberia. Só `enforce` abre revisões.
+3. **`inconclusive` em `findings`.** Falta um campo que uma regra ou um limite lê. Corrija a regra ou o pedido antes de publicar.
+4. **`deny` para `allow`.** É o que a política da época recusava e o rascunho aceita.
+
+O `from` é o `verdict`, não o `outcome`. Em `advisory`, uma transação com `verdict` `deny` seguiu mesmo assim. Uma decisão tomada em `off` entra com `from` `allow`, porque nada foi avaliado.
+
+<Warning>
+O relatório mostra quais transações passariam por um limite e por quê. Trate-o como a lista de decisões e não o mostre a quem inicia transações.
+</Warning>
+
+## Enforce ou advisory
+
+As regras dizem o mesmo nos dois modos. O que muda é quais transações ocupam os limites e, por isso, quando eles estouram:
+
+| O rascunho diz | Em `enforce` | Em `advisory` |
+|---|---|---|
+| `allow` | Ocupa | Ocupa |
+| `review` | Ocupa só se uma pessoa aprovou aquela transação na época | Ocupa |
+| `deny` | Não ocupa | Ocupa |
+
+Um contexto em `advisory` não abre revisões, então ninguém aprovou nada nele. Ao simular esse período em `enforce`, nada do que o rascunho manda para revisão ocupa os limites.
+
+A diferença pode fazer um `deny` virar `allow` sem você mudar nada na política: em `advisory`, o que passou do teto contou; em `enforce`, não.
+
+## O que aconteceu com cada transação
+
+Quando uma transação ocupa os limites, o relatório segue o que o seu app fez na época:
+
+- uma transação confirmada conta o valor real, a partir da confirmação;
+- uma liberada ou vencida devolve o limite na hora em que devolveu;
+- uma que o seu app nunca foi autorizado a fazer, porque foi recusada ou ninguém a aprovou, conta como feita, com o valor inteiro. Ninguém sabe o que o app faria com ela.
+
+## O que a simulação não diz
+
+- **Só entra o que ainda está guardado.** O pedido completo fica 90 dias, por padrão. Um período mais antigo vem incompleto ou vazio, sem aviso no relatório.
+- **Só entra a última avaliação de cada chave.** Se uma transação venceu e foi pedida de novo, as avaliações anteriores não aparecem.
+- **Ela não adivinha pessoas.** Quem revisa poderia aprovar ou recusar, e quem teve um Pix recusado poderia tentar outro valor. O relatório compara só os `verdict`.
+- **O que veio antes do período só enche os limites.** Um limite mensal já começa com o que foi usado no mês, mas essas decisões não entram nos números. Elas também precisam estar guardadas: com um limite mensal, prefira um período que comece há menos de 58 dias.
+- **Ela não prevê o futuro.** Se o volume ou o comportamento dos seus clientes mudou, o resultado também muda.
+
+## A lista
+
+`GET /mamori/v1/simulations`, da mais nova para a mais antiga, sem os relatórios. O filtro `policy_id` é opcional, e a paginação é a da [lista de decisões](/integracao/mamori/modos#ler-o-que-seria-recusado).
+
+## Os erros
+
+| Resposta | O que significa |
+|---|---|
+| `400` `KUMI-0001` | O período é inválido: termina no futuro, começa depois do fim ou passa de 92 dias. Ou falta um campo. `errors[].field` diz qual |
+| `403` `KUMI-0017` | A licença da instalação venceu. As simulações já feitas continuam na lista |
+| `404` `KUMI-0005` | A simulação não existe na sua organização |
+| `409` `MAMORI-0013` | Já há uma simulação aberta. Espere ela terminar |
+| `422` `MAMORI-0004` | Nenhuma política da sua organização tem esse `policy_id` |
+
+Os códigos de cada rota estão em [Erros do Mamori](/services/mamori/errors).
