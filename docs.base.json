@@ -110,6 +110,7 @@
             "pages": [
               "arquitetura/mamori/visao-geral",
               "arquitetura/mamori/fluxos/decisao",
+              "arquitetura/mamori/fluxos/simulacao",
               "arquitetura/mamori/conceitos/politicas-e-limites",
               "arquitetura/mamori/conceitos/eventos"
             ]

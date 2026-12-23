@@ -1,0 +1,95 @@
+---
+title: "Fluxo de uma simulação"
+description: "Como o worker simulation passa um rascunho pelas decisões gravadas, em que ordem, o que ocupa os limites, o que acontece quando o processo para e o teto de memória."
+---
+
+Uma simulação avalia o rascunho de uma política sobre o que um contexto já recebeu. Ela lê as decisões e os pedidos gravados, soma em contadores próprios, em memória, e grava um relatório. Nenhuma decisão, nenhum contador e nenhum limite do tenant muda, e nenhum evento sai.
+
+Para pedir uma e ler o relatório, veja [Simular antes de publicar](/integracao/mamori/simulacoes).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Pessoa ou app
+    participant M as API do Mamori
+    participant DB as Postgres
+    participant W as Worker simulation
+
+    P->>M: POST /simulations
+    M->>DB: copia o rascunho e grava a simulação, pending
+    M-->>P: 202 com o id
+    W->>DB: pega a simulação e a marca running, por 5 minutos
+    loop a cada 2.000 decisões
+        W->>DB: grava o andamento, renova os 5 minutos e lê o próximo lote
+        W->>W: avalia o rascunho e soma nos contadores em memória
+    end
+    W->>DB: grava o relatório, done
+    P->>M: GET /simulations/id
+    M-->>P: 200 com o report
+```
+
+## Uma por vez
+
+| Onde | Limite | Como |
+|---|---|---|
+| No tenant | Uma simulação aberta, `pending` ou `running` | Um índice único em `simulations`. Outro pedido é `409` `MAMORI-0013` |
+| No processo | Uma simulação rodando | O laço de um tenant que encontra outra rodando tenta de novo na próxima volta, 5 s depois |
+
+O segundo limite protege a memória e o processador dos outros workers. Com mais de uma instância, cada uma roda a sua. Uma instalação que não tem `simulation` em nenhum `MAMORI_WORKERS` aceita o pedido, mas a simulação fica em `pending`.
+
+## Os estados
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: POST /simulations
+    pending --> running: o worker pega
+    running --> running: o prazo venceu e outra execução recomeça
+    running --> done: relatório gravado
+    running --> failed: too_large, ou internal depois de 5 execuções
+```
+
+Uma execução tem a simulação por 5 minutos, e cada lote renova o prazo. Se o processo para ou a execução dá erro, a simulação continua em `running` até o prazo vencer. Depois disso, qualquer processo a pega e recomeça do zero, com o mesmo rascunho copiado.
+
+São até 5 execuções. Se a quinta também não termina, a simulação falha com `internal`.
+
+Cada execução tem um número. Uma que perdeu a posse não consegue gravar o andamento nem o relatório: ela para, e vale a mais nova.
+
+## O que ela lê
+
+A fonte é `decisions` junto de `decision_requests`. Um pedido que o `cleanup` já apagou não está lá, e o `MAMORI_REQUEST_RETENTION` diz quanto tempo ele fica, 90 dias por padrão. Uma decisão tem uma linha só, a do último `attempt`, então os anteriores também não aparecem.
+
+A leitura segue a data do primeiro pedido de cada chave e começa antes do período, para os contadores chegarem a ele já com o que tinham:
+
+| O maior período dos limites do rascunho | Começa a ler |
+|---|---|
+| Nenhum, ou `transaction` | no início do período |
+| `day` | 2 dias antes |
+| `week` | 8 dias antes |
+| `month` | 32 dias antes |
+
+O relatório só conta as decisões tomadas dentro do período. O `evaluated` conta tudo o que foi lido.
+
+## Em que ordem
+
+O passado é refeito na ordem do tempo. Cada decisão entra no instante em que foi tomada, com a hora e o período dela. O que aconteceu depois entra na hora em que aconteceu:
+
+| O que aconteceu na época | O que muda nos contadores |
+|---|---|
+| `allow` | soma o valor decidido, no instante da decisão |
+| Confirmada com outro valor | troca pelo valor real, na confirmação |
+| Liberada ou vencida | tira o valor, na liberação ou no vencimento |
+| Confirmada com `late` | tira o valor em `expires_at` e soma o real na confirmação |
+| Nunca teve `outcome` `allow` | soma o valor inteiro e não tira mais |
+
+A tabela vale para a transação que ocupa os limites na simulação. Em `advisory`, todas ocupam. Em `enforce`, ocupam as que o rascunho aceita e as que ele manda para revisão e uma pessoa aprovou na época, em `enforce`. As que ele recusa não ocupam nada.
+
+O relatório compara o `verdict` gravado com o do rascunho. O que uma pessoa respondeu a uma revisão não entra na comparação.
+
+## O teto de memória
+
+Os contadores vivem na memória do processo, então a simulação tem um teto:
+
+- 1 milhão de entradas. Cada conta, grupo ou contexto ocupa uma entrada por limite e por período. Cada confirmação, liberação ou vencimento que ainda espera a hora dele também ocupa uma;
+- 200 ativos no período.
+
+Quem passa de um dos dois falha com `too_large`, sem relatório. De cada limite ficam só os dois períodos mais recentes, porque nenhuma decisão volta a ler os anteriores. O relatório guarda só as 10 maiores mudanças de cada ativo.

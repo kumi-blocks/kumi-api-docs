@@ -90,7 +90,7 @@ A folga de relógio (`AUTH_LEEWAY`) vale para o `auth_time`. Sem `auth_time`, o 
 | Registrar e cancelar licença | `kanri:licenses:issue` | `fresh_mfa` |
 | Ligar e desligar Nagare ou Kiroku | `kanri:extensions:write` | `fresh_mfa` |
 | Limite de cheque especial, tarifas | `kura:limits:write`, `kura:fees:write` | `step_up` |
-| Criar política de transação e mudar o rascunho | `mamori:policies:write` | `step_up` |
+| Criar política de transação, mudar o rascunho e simulá-lo | `mamori:policies:write` | `step_up` |
 | Publicar e reverter política, mudar um contexto | `mamori:policies:publish` | `fresh_mfa` |
 | Aprovar e recusar uma transação em revisão | `mamori:reviews:write` | `step_up`, só pessoa |
 | Exportar a trilha, mudar a configuração dela | `kiroku:exports:write`, `kiroku:settings:write` | `step_up` |

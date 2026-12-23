@@ -19,6 +19,7 @@ Quem vai integrar um sistema começa pelo guia [Integrar com o Mamori](/integrac
 | Reserva o valor nos limites e o devolve quando a transação não acontece | Chamar o ledger ou o gateway: quem move o dinheiro é o cliente, e ele conta o que houve |
 | Guarda políticas em versões que não mudam | Segurar o dinheiro durante uma revisão, que é do ledger do cliente |
 | Mantém a fila de revisões e aplica a resposta de uma pessoa, ou o vencimento do prazo | Avisar quem revisa: ele publica um evento quando uma revisão abre |
+| Simula o rascunho de uma política nas decisões que já gravou | Prever o que uma pessoa ou o app faria depois de outra resposta |
 | Grava cada decisão, com as regras e os limites que pesaram | Guardar a trilha de auditoria: ele publica os fatos |
 | Publica as recusas, as revisões, as respostas delas e as versões novas | Autenticar pessoas ou apps, que é do [Kagi](/arquitetura/kagi/visao-geral) |
 
@@ -30,10 +31,11 @@ flowchart LR
     person["Pessoa, pelo console"]
 
     subgraph mamori["core-mamori"]
-        api["API: decisões, revisões, políticas e contextos"]
+        api["API: decisões, revisões, políticas, contextos e simulações"]
         relay["Worker relay"]
         expiry["Worker expiry"]
         cleanup["Worker cleanup"]
+        simulation["Worker simulation"]
     end
 
     pg[("Postgres: schema base_mamori")]
@@ -42,11 +44,12 @@ flowchart LR
     kagi["Kagi: chaves públicas e revogações"]
 
     app -->|"decide, confirma, libera"| api
-    person -->|"escreve e publica políticas, responde revisões"| api
+    person -->|"escreve, simula e publica políticas, responde revisões"| api
     api --> pg
     relay --> pg
     expiry --> pg
     cleanup --> pg
+    simulation --> pg
     relay --> kafka
     kanri -.-> api
     kanri -.-> relay
@@ -66,6 +69,7 @@ As linhas pontilhadas são leituras em memória. Uma decisão não chama nenhum 
 | `relay` | Publica o outbox | 1 s |
 | `expiry` | Vence as reservas e as revisões que passaram do prazo. Devolve aos limites o que estava reservado e grava o evento de cada revisão vencida | 5 s (`MAMORI_EXPIRY_INTERVAL`) |
 | `cleanup` | Apaga os pedidos completos e os contadores antigos | 10 min (`MAMORI_CLEANUP_INTERVAL`) |
+| `simulation` | Roda a [simulação](/arquitetura/mamori/fluxos/simulacao) aberta do tenant, uma por vez em cada processo | 5 s |
 
 Um supervisor relê o registro de tenants a cada 5 s (`MAMORI_TENANT_SCAN_INTERVAL`), então um tenant novo é atendido sem reiniciar o processo. Tenants `byoc` e `platform` não têm laço.
 
@@ -75,6 +79,7 @@ Um supervisor relê o registro de tenants a cada 5 s (`MAMORI_TENANT_SCAN_INTERV
 |---|---|
 | `internal/policy` | Políticas, versões e contextos. O `domain` compila e avalia as expressões CEL e calcula os períodos |
 | `internal/decision` | Decisões, revisões, reservas e contadores. O `domain` tem os estados, e o `upkeep`, os laços de vencimento e limpeza |
+| `internal/simulation` | Simulações. O `domain` refaz o passado com contadores só dele, em memória, e monta o relatório |
 | `internal/platform` | Montagem do processo, HTTP, eventos e migrações |
 | `migrations/mamori` | Migrações goose, embutidas no binário |
 
@@ -92,6 +97,7 @@ Um schema `<DATABASE_SCHEMA>_mamori` (padrão `mamori_mamori`), uma vez para tod
 | `decision_reviews` | O que uma pessoa respondeu a cada `attempt` em revisão: a resposta, o motivo, quem e quando. Não é apagada |
 | `decision_reservations` | O que cada decisão ocupa em cada contador. Apagado junto do pedido |
 | `limit_counters` | O reservado e o confirmado de cada limite, por contexto, conta ou grupo e período |
+| `simulations` | Cada simulação: a cópia do rascunho, o contexto, o modo, o período, o andamento, quem pediu e o relatório. Não é apagada |
 | `outbox` | Os eventos, antes de o relay publicar |
 
 O pedido e as reservas só são apagados quando a decisão não está mais aberta. Um contador é apagado 40 dias depois do começo do período, quando não há nada reservado nele.
@@ -103,9 +109,9 @@ A API e os workers usam papéis diferentes no Postgres. O processo não sobe os 
 | Escopo | Permite | Quem | Marca |
 |---|---|---|---|
 | `mamori:decisions:write` | Pedir, confirmar e liberar decisões, ler o resultado e avaliar sem reservar | Só app | `money` |
-| `mamori:decisions:read` | Listar e ler decisões, e ler a fila de revisões | Pessoa e app | |
+| `mamori:decisions:read` | Listar e ler decisões e simulações, e ler a fila de revisões | Pessoa e app | |
 | `mamori:policies:read` | Ler políticas, versões e contextos | Pessoa e app | |
-| `mamori:policies:write` | Criar políticas e mudar rascunhos | Pessoa e app | `step_up` |
+| `mamori:policies:write` | Criar políticas, mudar rascunhos e pedir simulações | Pessoa e app | `step_up` |
 | `mamori:policies:publish` | Publicar, reverter e escolher a política e o modo de um contexto | Só pessoa | `fresh_mfa` |
 | `mamori:reviews:write` | Aprovar e recusar decisões em revisão | Só pessoa | `step_up` |
 
@@ -125,7 +131,7 @@ Cada rota segue a ordem de toda API da Kumi: token, escopo, tenant e rate limit.
 | Redpanda | Publicar os eventos | O relay. Sem o tópico, o evento espera no outbox |
 | `kumi-license` | A licença da instalação | Abaixo |
 
-O processo não sobe sem uma licença com o produto `mamori`. Com a licença vencida ele sobe e decide. São recusados só a criação de políticas (`403` `KUMI-0017`) e o `migrate up`. Veja [licenciamento](/arquitetura/kanri/fluxos/licenciamento).
+O processo não sobe sem uma licença com o produto `mamori`. Com a licença vencida ele sobe e decide. São recusados só a criação de políticas e de simulações (`403` `KUMI-0017`) e o `migrate up`. Veja [licenciamento](/arquitetura/kanri/fluxos/licenciamento).
 
 ## Variáveis de instalação
 
@@ -137,9 +143,9 @@ As que são do Mamori:
 | `MAMORI_JOBS_DATABASE_URL` | | Papel dos workers, diferente do da API, com as mesmas restrições |
 | `DATABASE_MIGRATION_URL` | `DATABASE_URL` | Papel dono das tabelas, usado só pelo `migrate` |
 | `DATABASE_SCHEMA` | `mamori` | Base do nome do schema |
-| `MAMORI_WORKERS` | `relay,expiry,cleanup` | Os laços que o processo roda |
+| `MAMORI_WORKERS` | `relay,expiry,cleanup,simulation` | Os laços que o processo roda |
 | `MAMORI_DECISION_TIMEOUT` | `200ms` | Tempo máximo de uma decisão, confirmação, liberação ou resposta de revisão no banco. Depois disso, `503` `KUMI-0015` |
-| `MAMORI_REQUEST_RETENTION` | `2160h` | Por quanto tempo o pedido completo fica guardado |
+| `MAMORI_REQUEST_RETENTION` | `2160h` | Por quanto tempo o pedido completo fica guardado. É também até onde uma simulação alcança |
 | `MAMORI_EXPIRY_INTERVAL` | `5s` | Intervalo entre duas buscas por reservas vencidas |
 | `MAMORI_EXPIRY_BATCH` | `500` | Máximo de decisões que um tenant vence por busca |
 | `MAMORI_CLEANUP_INTERVAL` | `10m` | Intervalo da limpeza |
@@ -179,6 +185,9 @@ Os tópicos `mamori.decision.v1`, `mamori.review.v1`, `mamori.policy.v1` e `mamo
 <CardGroup cols={2}>
   <Card title="Fluxo de uma decisão" href="/arquitetura/mamori/fluxos/decisao">
     Do pedido à confirmação, os estados, a revisão e o que acontece em uma disputa.
+  </Card>
+  <Card title="Fluxo de uma simulação" href="/arquitetura/mamori/fluxos/simulacao">
+    Como um rascunho passa pelo passado, a posse de uma execução e o teto de memória.
   </Card>
   <Card title="Políticas e limites" href="/arquitetura/mamori/conceitos/politicas-e-limites">
     Versões, avaliação das regras e como um limite é contado.

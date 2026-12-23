@@ -16,7 +16,7 @@ flowchart LR
     policy --> v2
 ```
 
-- O **rascunho** muda à vontade, e cada mudança soma 1 à `revision`. Ele não decide nada.
+- O **rascunho** muda à vontade, e cada mudança soma 1 à `revision`. Ele não decide nada. Uma [simulação](/arquitetura/mamori/fluxos/simulacao) copia o rascunho e a `revision` dele.
 - Uma **versão** nunca muda. Publicar cria a próxima, e reverter publica de novo o conteúdo de uma anterior, com `reverted_from`.
 - O **contexto** aponta para a política, não para uma versão. Publicar vale para todos os contextos dela, a partir da próxima decisão.
 

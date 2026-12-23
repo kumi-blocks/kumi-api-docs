@@ -238,7 +238,7 @@ O `Checker` da `kumi-license`:
 - **Num reload do `tenants.json`** que não bate, o serviço relê a licença e compara de novo. Se ainda não bate, segue com o último arquivo bom, conta em `kumi.license.registry_mismatch` e tenta na leitura seguinte. Um par errado não derruba nada na hora, mas impede o próximo pod de subir.
 - **`GET /kura/v1/license`** (`kura:license:read`) mostra id, produtos, prazo, estado e `registry_matches` da licença instalada, nunca o token. No nosso SaaS responde 404 `KUMI-0005`.
 - **Estados:** `active`, `expiring` a partir de `warn_days` antes do vencimento (log em `WARN`, sem tirar o produto de pronto) e `expired` a partir de `expires_at` (log em `ERROR`). Não há carência separada: o aviso faz esse papel.
-- **O que a licença vencida bloqueia:** só operações administrativas e upgrades, com 403 `KUMI-0017` `license_expired`. Hoje isso é a criação de ledger no Kura, a criação de política no Mamori, a criação de assinatura de webhook no Nagare e o `migrate up` dos três. **O caminho do dinheiro não passa pela licença**: nada é checado por requisição fora dessas rotas.
+- **O que a licença vencida bloqueia:** só operações administrativas e upgrades, com 403 `KUMI-0017` `license_expired`. Hoje isso é a criação de ledger no Kura, a criação de política e de simulação no Mamori, a criação de assinatura de webhook no Nagare e o `migrate up` dos três. **O caminho do dinheiro não passa pela licença**: nada é checado por requisição fora dessas rotas.
 - **Métrica:** `kumi.license.days_remaining` (`kumi_license_days_remaining` no Prometheus), negativa depois do vencimento.
 
 O relógio é o do sistema, sem anti-adulteração. Quem garante o cumprimento é o contrato: a licença evita uso por engano e dá ao suporte um fato verificável.
