@@ -1,0 +1,97 @@
+---
+title: "Fluxo de uma decisão"
+description: "O que o Mamori faz entre o pedido e a resposta, os estados de uma decisão, como o limite é reservado sem corrida e o que acontece no vencimento."
+---
+
+Uma decisão é uma transação de banco. Ela avalia a política, ocupa os limites e grava a resposta, ou não faz nada.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as App do cliente
+    participant M as API do Mamori
+    participant DB as Postgres
+    participant R as Worker relay
+    participant K as Redpanda
+
+    A->>M: POST /decisions com Idempotency-Key
+    M->>DB: trava a chave, lê a decisão existente e a versão em vigor
+    M->>M: roda as regras e monta as cobranças dos limites
+    M->>DB: grava a decisão e soma nos contadores que ainda cabem
+    alt um limite não cabe, em enforce
+        M->>DB: devolve o que somou e grava a recusa e o evento
+    end
+    M-->>A: 201 com outcome, id e attempt
+    A->>A: move o dinheiro
+    A->>M: POST /decisions/id/confirm
+    M->>DB: passa o reservado para confirmado
+    M-->>A: 200 com settled
+    R->>DB: lê o outbox
+    R->>K: publica as recusas e as revisões
+```
+
+## Os estados
+
+```mermaid
+stateDiagram-v2
+    [*] --> reserved: allow
+    [*] --> in_review: review
+    [*] --> denied: deny
+    reserved --> confirmed: confirm
+    reserved --> released: release
+    reserved --> expired: passou de expires_at
+    in_review --> expired: 24 horas
+    expired --> confirmed: confirm atrasado
+```
+
+Uma decisão `released` ou `expired` não ocupa nada. Repetir o pedido com a mesma chave a avalia de novo: o `attempt` sobe e ela volta a `reserved`, `in_review` ou `denied`.
+
+| Estado | Mesma chave e pedido | `confirm` | `release` |
+|---|---|---|---|
+| `reserved` | mesma resposta | `confirmed` | `released` |
+| `in_review` | mesma resposta | recusado | recusado |
+| `denied` | mesma resposta | recusado | recusado |
+| `confirmed` | `settled` | mesma resposta | recusado |
+| `released` | avaliada de novo | recusado | mesma resposta |
+| `expired` | avaliada de novo | `confirmed` com `late`, menos depois de um `review` | mesma resposta |
+
+A recusa é `409` `MAMORI-0009`. Um `attempt` que não é o atual é `409` `MAMORI-0008`.
+
+## A chave
+
+A chave vale por tenant, app e valor, e não vence. O Mamori guarda um hash do pedido junto da decisão: a mesma chave com outro pedido é `422` `KUMI-0008`.
+
+Enquanto um pedido roda, a chave fica travada no Postgres. Um segundo pedido com ela recebe `409` `KUMI-0009` na hora, sem esperar.
+
+A decisão também é do app que a pediu. Para outro app, confirmar, liberar e ler o resultado respondem `404` `KUMI-0005`.
+
+## Reservar sem corrida
+
+Cada limite tem um contador por contexto, por conta ou grupo e por período, com duas partes: o reservado e o confirmado. A soma e a comparação com o teto são uma só instrução no banco, com a linha do contador travada. Em `enforce`, duas decisões simultâneas não passam juntas de um teto.
+
+Os contadores de uma decisão são travados sempre na mesma ordem, para duas decisões não ficarem uma esperando a outra.
+
+Quando um limite não cabe, a decisão devolve o que já tinha somado nos outros. Um `deny` e um `review` não ocupam nada.
+
+| O que acontece | Reservado | Confirmado |
+|---|---|---|
+| `allow` | soma o valor | |
+| `confirm` | tira o valor decidido | soma o valor real |
+| `release` ou vencimento | tira o valor decidido | |
+| `confirm` atrasado, já vencido | | soma o valor real |
+
+O valor real pode ser maior que o decidido. Por isso, uma confirmação pode deixar o total acima do teto: o dinheiro já se moveu, e recusar deixaria o contador errado. O confirmado conta sempre no período em que a decisão foi tomada.
+
+## O tempo máximo
+
+Uma decisão, uma confirmação ou uma liberação que passa de `MAMORI_DECISION_TIMEOUT` é abandonada, e a resposta é `503` `KUMI-0015`. Isso acontece, por exemplo, quando muitas transações disputam o mesmo contador.
+
+A resposta não diz se a transação de banco chegou a ser gravada. Repetir com a mesma chave é seguro: se foi, o app recebe a resposta gravada.
+
+Um limite `per` `context` com muito volume põe todas as transações do contexto na fila de um contador só. Prefira `account` ou `group` onde a regra permitir.
+
+## O vencimento
+
+O worker `expiry` passa a cada 5 s, vence as decisões que passaram de `expires_at` e devolve o reservado. Entre o prazo e a passada do worker, a decisão já responde `none`, mas o valor continua ocupado. O erro fica do lado seguro: o limite parece mais cheio do que está, nunca mais vazio.
+
+Se o app repete o pedido nesse intervalo, a própria API vence a decisão antes de avaliar de novo.

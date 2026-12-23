@@ -1,0 +1,74 @@
+---
+title: "Políticas e limites"
+description: "Rascunho, versões e contextos, como as regras em CEL são avaliadas e o que identifica o contador de um limite."
+---
+
+Esta página descreve como o Mamori guarda e avalia uma política. Para escrever uma, veja [Escrever a política](/integracao/mamori/politicas).
+
+## Rascunho, versão e contexto
+
+```mermaid
+flowchart LR
+    draft["Rascunho com revision"] -->|"publish"| v2["Versão 2, em vigor"]
+    v1["Versão 1"] -->|"revert: vira a próxima versão"| v3["Versão 3"]
+    ctx1["Contexto pix-out, enforce"] --> policy["Política"]
+    ctx2["Contexto saque, advisory"] --> policy
+    policy --> v2
+```
+
+- O **rascunho** muda à vontade, e cada mudança soma 1 à `revision`. Ele não decide nada.
+- Uma **versão** nunca muda. Publicar cria a próxima, e reverter publica de novo o conteúdo de uma anterior, com `reverted_from`.
+- O **contexto** aponta para a política, não para uma versão. Publicar vale para todos os contextos dela, a partir da próxima decisão.
+
+Toda escrita diz o que o autor leu: `revision` no rascunho, na publicação e no contexto, `published_version` na reversão. Se já mudou, a resposta é `409` `MAMORI-0003`. Repetir uma chamada que já aconteceu devolve o que ela fez.
+
+A versão em vigor é lida dentro da transação de cada decisão. Só as versões compiladas ficam na memória, e uma versão não muda, então nenhuma instância decide com uma política antiga.
+
+## Como as regras são avaliadas
+
+Todas as regras rodam, sem parar na primeira. O efeito mais severo vence: `deny`, `review`, `allow`. Sem regra que se aplique e sem limite estourado, o resultado é `allow`.
+
+| A expressão | Resultado |
+|---|---|
+| responde verdadeiro | o `effect` da regra, com `reason` `matched` |
+| responde falso | nada |
+| falha, por um campo ausente ou uma conversão inválida | `review`, com `reason` `inconclusive` |
+
+Uma regra com `asset` só roda para esse ativo.
+
+O CEL não tem laço sem fim nem acesso a rede ou disco. Ao salvar, o Mamori calcula o custo da expressão para o maior pedido que o contrato aceita e recusa a que passa do teto. O tamanho das expressões regulares também tem teto.
+
+## O que identifica um contador
+
+Um contador é a soma de um limite para um contexto, um sujeito e um período.
+
+| Parte | De onde vem |
+|---|---|
+| Limite | `code`, `measure`, `asset`, `period`, `timezone`, `window` e `per` |
+| Contexto | O do pedido. Dois contextos com a mesma política contam em separado |
+| Sujeito | `source.account`, `source.group` ou nenhum, conforme o `per` |
+| Período | A data em que ele começa, no fuso do limite |
+
+O teto e o `on_exceed` não fazem parte. Mudá-los mantém o que já contou; mudar qualquer outra parte começa outro contador, do zero.
+
+## O período
+
+A hora é a do relógio do Mamori, no instante da decisão. O período é uma data do calendário local, então um dia de 23 ou de 25 horas, na troca do horário de verão, continua sendo um dia.
+
+| Período | Começa em |
+|---|---|
+| `day` | a própria data |
+| `week` | a segunda-feira |
+| `month` | o dia 1º |
+
+Uma janela que atravessa a meia-noite pertence à data em que abriu. Às 02:00 de terça, uma janela das 20:00 às 06:00 conta na segunda. Isso vale também para a semana e o mês: na madrugada do dia 1º, ela ainda conta no mês anterior.
+
+## O modo
+
+| Modo | Avalia | Reserva | Evento de recusa ou revisão |
+|---|---|---|---|
+| `enforce` | sim | só com `allow`, até o teto | sim |
+| `advisory` | sim | sempre, mesmo acima do teto | não |
+| `off` | não | não | não |
+
+O modo fica gravado em cada decisão, então a lista de decisões mostra em que modo cada uma foi tomada.

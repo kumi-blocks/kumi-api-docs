@@ -1,0 +1,189 @@
+---
+title: "Mamori: visão geral"
+description: "O controle de transações da Kumi: como o Mamori decide, reserva limites e registra, os workers, as tabelas, os escopos e as variáveis de instalação."
+---
+
+O Mamori (守り, proteção) é o controle de transações da Kumi. Antes de o dinheiro se mover, o sistema do cliente pergunta se a transação pode seguir. As regras e os limites do tenant respondem `allow`, `deny` ou `review`, e o limite fica reservado até o cliente dizer o que aconteceu.
+
+É um produto por si só, como o [Kura](/arquitetura/kura/visao-geral): um tenant pode contratar os dois ou só um deles. O Mamori não chama o Kura e funciona com qualquer ledger ou gateway.
+
+É um repositório, um módulo Go e um binário (`core-mamori`), em [`mamori`](https://github.com/kumi-blocks/mamori). Os subcomandos do binário são `migrate up|status`, `openapi` e `healthcheck`.
+
+Quem vai integrar um sistema começa pelo guia [Integrar com o Mamori](/integracao/mamori/comece-aqui).
+
+## Papel na Kumi
+
+| O Mamori faz | O Mamori não faz |
+|---|---|
+| Avalia cada transação com a política do contexto | Mover dinheiro ou ler saldo |
+| Reserva o valor nos limites e o devolve quando a transação não acontece | Chamar o ledger ou o gateway: quem move o dinheiro é o cliente, e ele conta o que houve |
+| Guarda políticas em versões que não mudam | Aprovar uma decisão em `review`: ela vence sozinha em 24 horas |
+| Grava cada decisão, com as regras e os limites que pesaram | Guardar a trilha de auditoria: ele publica os fatos |
+| Publica as recusas, as revisões e as versões novas | Autenticar pessoas ou apps, que é do [Kagi](/arquitetura/kagi/visao-geral) |
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    app["App do cliente"]
+    person["Pessoa, pelo console"]
+
+    subgraph mamori["core-mamori"]
+        api["API: decisões, políticas e contextos"]
+        relay["Worker relay"]
+        expiry["Worker expiry"]
+        cleanup["Worker cleanup"]
+    end
+
+    pg[("Postgres: schema base_mamori")]
+    kafka[("Redpanda: mamori.decision.v1, mamori.policy.v1, mamori.audit.v1")]
+    kanri["Registro de tenants do Kanri"]
+    kagi["Kagi: chaves públicas e revogações"]
+
+    app -->|"decide, confirma, libera"| api
+    person -->|"escreve e publica políticas"| api
+    api --> pg
+    relay --> pg
+    expiry --> pg
+    cleanup --> pg
+    relay --> kafka
+    kanri -.-> api
+    kanri -.-> relay
+    kagi -.-> api
+```
+
+As linhas pontilhadas são leituras em memória. Uma decisão não chama nenhum outro serviço: ela depende só do Postgres.
+
+## Um binário, dois lados
+
+`RUN_MODE` escolhe o que o processo roda: `api`, `worker` ou `all`. O chart `core-mamori` do [`kumi-helm`](https://github.com/kumi-blocks/kumi-helm) sobe um componente `server` em `all`.
+
+`MAMORI_WORKERS` escolhe os laços, cada um com uma rodada por tenant:
+
+| Worker | O que faz | Intervalo |
+|---|---|---|
+| `relay` | Publica o outbox | 1 s |
+| `expiry` | Vence as reservas e as revisões que passaram do prazo e devolve o valor aos limites | 5 s (`MAMORI_EXPIRY_INTERVAL`) |
+| `cleanup` | Apaga os pedidos completos e os contadores antigos | 10 min (`MAMORI_CLEANUP_INTERVAL`) |
+
+Um supervisor relê o registro de tenants a cada 5 s (`MAMORI_TENANT_SCAN_INTERVAL`), então um tenant novo é atendido sem reiniciar o processo. Tenants `byoc` e `platform` não têm laço.
+
+## Pacotes
+
+| Caminho | O que tem |
+|---|---|
+| `internal/policy` | Políticas, versões e contextos. O `domain` compila e avalia as expressões CEL e calcula os períodos |
+| `internal/decision` | Decisões, reservas e contadores. O `domain` tem os estados, e o `upkeep`, os laços de vencimento e limpeza |
+| `internal/platform` | Montagem do processo, HTTP, eventos e migrações |
+| `migrations/mamori` | Migrações goose, embutidas no binário |
+
+## Banco de dados
+
+Um schema `<DATABASE_SCHEMA>_mamori` (padrão `mamori_mamori`), uma vez para todos os tenants. Toda tabela com `tenant_id` tem `FORCE ROW LEVEL SECURITY`: uma transação sem tenant não vê nem grava nada. Veja [isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant).
+
+| Tabela | Guarda |
+|---|---|
+| `policies` | O nome, o rascunho com a `revision` e a versão em vigor |
+| `policy_versions` | O conteúdo de cada versão publicada, com quem publicou |
+| `contexts` | A política e o modo de cada contexto |
+| `decisions` | Cada decisão, com o estado, o `attempt`, o resultado e as regras que pesaram. Não é apagada |
+| `decision_requests` | A origem, o destino, quem iniciou e o `metadata`. Apagado depois de 90 dias |
+| `decision_reservations` | O que cada decisão ocupa em cada contador. Apagado junto do pedido |
+| `limit_counters` | O reservado e o confirmado de cada limite, por contexto, conta ou grupo e período |
+| `outbox` | Os eventos, antes de o relay publicar |
+
+O pedido e as reservas só são apagados quando a decisão não está mais aberta. Um contador é apagado 40 dias depois do começo do período, quando não há nada reservado nele.
+
+A API e os workers usam papéis diferentes no Postgres. O processo não sobe os workers sem `MAMORI_JOBS_DATABASE_URL`, nem com ela igual a `DATABASE_URL`.
+
+## Escopos
+
+| Escopo | Permite | Quem | Marca |
+|---|---|---|---|
+| `mamori:decisions:write` | Pedir, confirmar e liberar decisões, ler o resultado e avaliar sem reservar | Só app | `money` |
+| `mamori:decisions:read` | Listar e ler decisões | Pessoa e app | |
+| `mamori:policies:read` | Ler políticas, versões e contextos | Pessoa e app | |
+| `mamori:policies:write` | Criar políticas e mudar rascunhos | Pessoa e app | `step_up` |
+| `mamori:policies:publish` | Publicar, reverter e escolher a política e o modo de um contexto | Só pessoa | `fresh_mfa` |
+
+Com `money`, a rota só aceita token ligado a DPoP. Com `step_up`, uma pessoa prova o segundo fator, a não ser que o tenant o tenha tornado opcional; um app passa. Com `fresh_mfa`, a pessoa precisa ter entrado com o segundo fator nos últimos 10 minutos, em todo tenant.
+
+Todos agem só no tenant do token. A tabela de todos os serviços está em [quem pode chamar o quê](/acessos), e as regras, em [escopos e perfis](/arquitetura/kagi/conceitos/escopos-e-perfis).
+
+Cada rota segue a ordem de toda API da Kumi: token, escopo, tenant e rate limit. O rate limit usa a taxa do contrato do tenant ou, sem ela, `RATELIMIT_DEFAULT_*`, e responde `429` `KUMI-0012`.
+
+## Dependências
+
+| Serviço | Para quê | Como |
+|---|---|---|
+| Kagi | Validar o token | JWKS e o tópico `kagi.access.v1`, com as revogações. O `/readyz` só responde 200 depois da primeira leitura do tópico |
+| Kanri | Saber quais tenants existem, em que estado e se contrataram o Mamori | Registro da `kumi-tenancy`: `TENANCY_FEED` `kafka` ou `file` |
+| Postgres | Guardar tudo e contar os limites | Um banco, com um papel para a API e outro para os workers |
+| Redpanda | Publicar os eventos | O relay. Sem o tópico, o evento espera no outbox |
+| `kumi-license` | A licença da instalação | Abaixo |
+
+O processo não sobe sem uma licença com o produto `mamori`. Com a licença vencida ele sobe e decide. São recusados só a criação de políticas (`403` `KUMI-0017`) e o `migrate up`. Veja [licenciamento](/arquitetura/kanri/fluxos/licenciamento).
+
+## Variáveis de instalação
+
+As que são do Mamori:
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `DATABASE_URL` | | Papel da API no Postgres. Não pode ser superusuário, ter `BYPASSRLS` nem ser dono das tabelas |
+| `MAMORI_JOBS_DATABASE_URL` | | Papel dos workers, diferente do da API, com as mesmas restrições |
+| `DATABASE_MIGRATION_URL` | `DATABASE_URL` | Papel dono das tabelas, usado só pelo `migrate` |
+| `DATABASE_SCHEMA` | `mamori` | Base do nome do schema |
+| `MAMORI_WORKERS` | `relay,expiry,cleanup` | Os laços que o processo roda |
+| `MAMORI_DECISION_TIMEOUT` | `200ms` | Tempo máximo de uma decisão, confirmação ou liberação no banco. Depois disso, `503` `KUMI-0015` |
+| `MAMORI_REQUEST_RETENTION` | `2160h` | Por quanto tempo o pedido completo fica guardado |
+| `MAMORI_EXPIRY_INTERVAL` | `5s` | Intervalo entre duas buscas por reservas vencidas |
+| `MAMORI_EXPIRY_BATCH` | `500` | Máximo de decisões que um tenant vence por busca |
+| `MAMORI_CLEANUP_INTERVAL` | `10m` | Intervalo da limpeza |
+| `MAMORI_COMPILED_POLICIES` | `1000` | Versões de política compiladas que cada instância guarda na memória |
+| `MAMORI_TENANT_SCAN_INTERVAL` | `5s` | Intervalo da busca por tenants novos |
+| `API_DOCS_MODE` | `protected` | O Swagger em `/mamori/v1/docs`: `protected` pede token, `public` abre, `off` desliga |
+
+As que são iguais em toda a Kumi:
+
+| Variável | O que pôr |
+|---|---|
+| `AUTH_JWKS_URL`, `AUTH_ISSUER` | O endereço das chaves e o emissor do Kagi da instalação |
+| `AUTH_AUDIENCE` | `mamori` |
+| `AUTH_DPOP_ORIGINS` | As origens públicas pelas quais o cliente chama a API |
+| `AUTH_TRUSTED_PROXIES` | Os endereços dos proxies na frente do serviço |
+| `KAFKA_BROKERS` | Os endereços do Redpanda |
+| `KUMI_INSTALLATION` | `saas` ou `byoc` |
+| `TENANCY_FEED` | `kafka`, ou `file` com o `tenants.json` da licença |
+| `LICENSE_FILE` | O caminho do `license.jwt` |
+| `RATELIMIT_BACKEND`, `RATELIMIT_DEFAULT_RPS`, `RATELIMIT_DEFAULT_BURST` | Onde o limite de chamadas é contado e o padrão para um contrato sem taxa |
+| `AUDIT_ACCESS_READS` | `off`, o padrão, ou `kiroku`, para registrar leituras segundo a política do Kiroku |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | O coletor de métricas e traces |
+
+O chart preenche as do banco e da licença a partir dos Secrets `mamori-db` e `kumi-license`. A instalação completa está em [BYOC](/implantacao/byoc).
+
+Os tópicos `mamori.decision.v1`, `mamori.policy.v1` e `mamori.audit.v1` são criados pelo provisionamento do ambiente, não pelo Mamori.
+
+### O que acompanhar
+
+| Métrica | O que mostra |
+|---|---|
+| `mamori_confirms_late_total` | Confirmações que chegaram depois de a reserva vencer. Se cresce, o prazo pedido está curto |
+| `mamori_limit_overrun_ratio` | Quanto uma confirmação deixou um limite acima do teto. `0.1` são 10% |
+
+## Onde continuar
+
+<CardGroup cols={2}>
+  <Card title="Fluxo de uma decisão" href="/arquitetura/mamori/fluxos/decisao">
+    Do pedido à confirmação, os estados e o que acontece em uma disputa.
+  </Card>
+  <Card title="Políticas e limites" href="/arquitetura/mamori/conceitos/politicas-e-limites">
+    Versões, avaliação das regras e como um limite é contado.
+  </Card>
+  <Card title="Eventos" href="/arquitetura/mamori/conceitos/eventos">
+    Os tópicos, os tipos e o que cada evento leva.
+  </Card>
+  <Card title="Integrar com o Mamori" href="/integracao/mamori/comece-aqui">
+    O guia passo a passo para o seu servidor.
+  </Card>
+</CardGroup>

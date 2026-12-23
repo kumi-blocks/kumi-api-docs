@@ -1,0 +1,81 @@
+---
+title: "Eventos do Mamori"
+description: "Os tópicos e os tipos de evento que o Mamori publica, o que cada um leva e o que fica de fora."
+---
+
+O Mamori grava cada evento no outbox, na mesma transação do fato, e o worker `relay` o publica no Redpanda. O envelope é o CloudEvents em modo binário, igual em toda a Kumi. Veja [o caminho de um evento](/arquitetura/nagare/fluxos/eventos-e-webhooks#2-o-relay-publica-no-kafka).
+
+| Tópico | Tipo | Quando |
+|---|---|---|
+| `mamori.decision.v1` | `mamori.decision.denied.v1` | Uma decisão saiu `deny` |
+| `mamori.decision.v1` | `mamori.decision.review_opened.v1` | Uma decisão saiu `review` |
+| `mamori.policy.v1` | `mamori.policy.published.v1` | Uma versão foi publicada, por publicação ou reversão |
+| `mamori.audit.v1` | `mamori.audit.recorded.v1` | Publicação, reversão, mudança de contexto e recusa |
+
+Um `allow` não gera evento. Em `advisory`, o `outcome` é sempre `allow`, então uma recusa que só aparece no `verdict` também não gera.
+
+<Note>
+O [Nagare](/arquitetura/nagare/visao-geral) não tem os tipos do Mamori no catálogo dele, então eles não chegam por webhook. Um sistema sem acesso aos tópicos lê as recusas em `GET /mamori/v1/decisions?verdict=deny`.
+</Note>
+
+## Decisão recusada ou em revisão
+
+```json mamori.decision.denied.v1
+{
+  "decision_id": "0198a2c4-0000-7000-8000-0000000000d2",
+  "attempt": "1",
+  "context": "pix-out",
+  "operation": "pix",
+  "asset": "BRL",
+  "amount": "15000",
+  "outcome": "deny",
+  "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "policy_version": "1",
+  "findings": [
+    {
+      "kind": "limit",
+      "code": "conta-por-noite",
+      "effect": "deny",
+      "reason": "exceeded"
+    }
+  ],
+  "decided_at": "2026-12-22T23:10:00Z"
+}
+```
+
+Os números vão como texto. O `review_opened` tem os mesmos campos e traz também `expires_at`.
+
+O `ce_subject` é o `decision_id`, e o `ce_aggregateversion`, o `attempt`. Uma decisão avaliada de novo pode publicar outro evento, com o `attempt` maior.
+
+## Versão publicada
+
+```json mamori.policy.published.v1
+{
+  "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "name": "Pix de saída",
+  "version": "3",
+  "reverted_from": "1",
+  "published_at": "2026-12-22T19:02:10Z"
+}
+```
+
+`reverted_from` só aparece em uma reversão. O evento não leva as regras nem os limites: leia a versão em `GET /mamori/v1/policies/{policy_id}/versions/{version}`.
+
+## Auditoria
+
+| `action` | Alvo | Detalhes |
+|---|---|---|
+| `policy.publish` | a política | quantas regras e quantos limites a versão tem |
+| `policy.revert` | a política | os mesmos, e a versão que ela repete |
+| `context.change` | o contexto | a política e o modo, novos e anteriores |
+| `decision.deny` | a decisão | o contexto, a versão da política e os códigos que recusaram |
+
+Cada fato leva a versão do alvo e quem agiu: o id, o tipo (pessoa ou app) e o IP. O Kiroku só grava os tópicos da configuração dele (`KIROKU_TOPICS`), e o padrão não inclui `mamori.audit.v1`.
+
+## O que nunca vai em um evento
+
+Nenhum evento leva as contas, os grupos, quem iniciou a transação ou o `metadata` do pedido. Quem precisa deles lê a decisão pela API, com `mamori:decisions:read`, enquanto o pedido estiver guardado.
+
+## Consumir
+
+A entrega é pelo menos uma vez. Deduplique pelo `ce_id`, e ordene os eventos de uma mesma decisão ou política pelo `ce_aggregateversion`.
