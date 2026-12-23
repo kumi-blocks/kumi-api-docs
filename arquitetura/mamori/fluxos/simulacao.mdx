@@ -16,7 +16,7 @@ sequenceDiagram
     participant W as Worker simulation
 
     P->>M: POST /simulations
-    M->>DB: copia o rascunho e grava a simulação, pending
+    M->>DB: confere a revision, copia o rascunho e grava a simulação, pending
     M-->>P: 202 com o id
     W->>DB: pega a simulação e a marca running, por 5 minutos
     loop a cada 2.000 decisões

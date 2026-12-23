@@ -49,6 +49,7 @@ Ler pede o escopo das decisões porque o relatório mostra transações. Quem pe
 ```json Corpo
 {
   "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "revision": 4,
   "context": "pix-out",
   "mode": "enforce",
   "from": "2026-12-01T00:00:00-03:00",
@@ -76,6 +77,7 @@ Ler pede o escopo das decisões porque o relatório mostra transações. Quem pe
 | Campo | O que enviar |
 |---|---|
 | `policy_id` | A política dona do rascunho. Ela não precisa estar publicada nem ligada ao contexto |
+| `revision` | A `revision` do rascunho que você leu. Se alguém o mudou depois, a resposta é `409` `MAMORI-0003` |
 | `context` | O fluxo de onde vêm as transações. Um nome sem transações no período não é erro: o relatório vem com `decisions` 0 |
 | `mode` | O modo em que o rascunho estaria: `enforce`, o padrão, ou `advisory` |
 | `from` | O primeiro instante do período |
@@ -104,7 +106,7 @@ O `evaluated` conta também as decisões de antes do período, que só enchem os
 
 | `failure` | O que aconteceu | O que fazer |
 |---|---|---|
-| `too_large` | O período tem mais contas, grupos ou ativos do que uma simulação guarda na memória | Peça um período mais curto |
+| `too_large` | O período tem mais contas, grupos, ativos ou transações ainda abertas do que uma simulação guarda na memória | Peça um período mais curto |
 | `internal` | A simulação não conseguiu terminar em 5 tentativas | Peça de novo. Se repetir, informe o `id` ao suporte |
 
 ## 3. Ler o relatório
@@ -196,12 +198,12 @@ Neste exemplo, o rascunho recusaria duas transações que na época passaram, no
 
 | Campo | O que diz |
 |---|---|
-| `decisions` | As decisões tomadas no período |
+| `decisions` | As decisões tomadas no período, pela última avaliação de cada chave |
 | `changed` | As que teriam outro `verdict` |
 | `assets` | O mesmo, por ativo. Valores de ativos diferentes nunca se somam |
 | `assets[].verdicts` | Do `verdict` da época (`from`) para o do rascunho (`to`), com a quantidade e a soma dos valores. As que não mudam também aparecem |
 | `assets[].largest` | As decisões que mudam, da de maior valor para a de menor, até 10 por ativo, com o que o rascunho diz de cada uma |
-| `findings` | Quantas vezes cada regra e cada limite do rascunho pesou, em todas as decisões do período |
+| `findings` | Quantas vezes cada regra e cada limite do rascunho pesou, em todas as decisões do período. Em `enforce`, quando uma regra já recusa, os limites nem são lidos e não aparecem |
 
 Leia nesta ordem:
 
@@ -257,6 +259,7 @@ Quando uma transação ocupa os limites, o relatório segue o que o seu app fez 
 | `400` `KUMI-0001` | O período é inválido: termina no futuro, começa depois do fim ou passa de 92 dias. Ou falta um campo. `errors[].field` diz qual |
 | `403` `KUMI-0017` | A licença da instalação venceu. As simulações já feitas continuam na lista |
 | `404` `KUMI-0005` | A simulação não existe na sua organização |
+| `409` `MAMORI-0003` | O rascunho mudou depois que você o leu. Leia a política de novo |
 | `409` `MAMORI-0013` | Já há uma simulação aberta. Espere ela terminar |
 | `422` `MAMORI-0004` | Nenhuma política da sua organização tem esse `policy_id` |
 
