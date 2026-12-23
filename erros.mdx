@@ -66,23 +66,23 @@ Os códigos `KUMI-*` valem em todo serviço; os demais são de um produto. A pá
 | `KIROKU-0002` | 409 | Export not ready | kiroku |
 | `KIROKU-0003` | 410 | Export expired | kiroku |
 | `KIROKU-0004` | 409 | Exports unavailable | kiroku |
-| `KUMI-0001` | 400 | Validation failed | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0002` | 401 | Unauthenticated | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0003` | 403 | Module not contracted | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0004` | 403 | Insufficient scope | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0005` | 404 | Resource not found | kagi, kiroku, kura, nagare |
-| `KUMI-0006` | 409 | Conflict | kagi, kanri, kura |
-| `KUMI-0007` | 400 | Idempotency-Key header is required | kanri, kura |
-| `KUMI-0008` | 422 | Idempotency-Key reused with a different request | kanri, kura |
-| `KUMI-0009` | 409 | Request with this Idempotency-Key is in progress | kanri, kura |
+| `KUMI-0001` | 400 | Validation failed | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0002` | 401 | Unauthenticated | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0003` | 403 | Module not contracted | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0004` | 403 | Insufficient scope | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0005` | 404 | Resource not found | kagi, kiroku, kura, mamori, nagare |
+| `KUMI-0006` | 409 | Conflict | kagi, kanri, kura, mamori |
+| `KUMI-0007` | 400 | Idempotency-Key header is required | kanri, kura, mamori |
+| `KUMI-0008` | 422 | Idempotency-Key reused with a different request | kanri, kura, mamori |
+| `KUMI-0009` | 409 | Request with this Idempotency-Key is in progress | kanri, kura, mamori |
 | `KUMI-0010` | 400 | Invalid field | kanri |
-| `KUMI-0011` | 400 | Invalid cursor | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0012` | 429 | Quota exceeded | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0013` | 401 | Tenant not resolved | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0014` | 500 | Internal error | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0015` | 503 | Service unavailable | kagi, kanri, kiroku, kura, nagare |
-| `KUMI-0016` | 403 | Usage limit reached | kura |
-| `KUMI-0017` | 403 | License expired | kura, nagare |
+| `KUMI-0011` | 400 | Invalid cursor | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0012` | 429 | Quota exceeded | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0013` | 401 | Tenant not resolved | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0014` | 500 | Internal error | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0015` | 503 | Service unavailable | kagi, kanri, kiroku, kura, mamori, nagare |
+| `KUMI-0016` | 403 | Usage limit reached | kura, mamori |
+| `KUMI-0017` | 403 | License expired | kura, mamori, nagare |
 | `KUMI-0018` | 403 | Extension disabled | kiroku, nagare |
 | `KURA-0001` | 422 | Insufficient funds | kura |
 | `KURA-0002` | 422 | Account blocked | kura |
@@ -110,6 +110,16 @@ Os códigos `KUMI-*` valem em todo serviço; os demais são de um produto. A pá
 | `KURA-0024` | 409 | Scheduled transaction not pending | kura |
 | `KURA-0025` | 409 | Already exists | kura |
 | `KURA-0026` | 409 | min_version not reached | kura |
+| `MAMORI-0001` | 422 | Invalid policy | mamori |
+| `MAMORI-0002` | 409 | Already exists | mamori |
+| `MAMORI-0003` | 409 | Changed since it was read | mamori |
+| `MAMORI-0004` | 422 | Unknown policy | mamori |
+| `MAMORI-0005` | 422 | Policy not published | mamori |
+| `MAMORI-0006` | 422 | Context reserved | mamori |
+| `MAMORI-0007` | 422 | Context without a policy | mamori |
+| `MAMORI-0008` | 409 | Another attempt is current | mamori |
+| `MAMORI-0009` | 409 | Decision not open | mamori |
+| `MAMORI-0010` | 422 | Amount overflow | mamori |
 | `NAGARE-0001` | 422 | Invalid webhook URL | nagare |
 | `NAGARE-0002` | 422 | Unknown event type | nagare |
 | `NAGARE-0003` | 422 | Subscription limit reached | nagare |

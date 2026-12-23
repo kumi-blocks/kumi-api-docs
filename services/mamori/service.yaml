@@ -1,0 +1,6 @@
+name: mamori
+title: Transaction control
+route_prefix: /mamori
+version: 1.0.0
+source: kumi-blocks/mamori@c011eddeff625d5aafdb53ae4f7eb9a78570301d
+published_at: "2026-12-23"

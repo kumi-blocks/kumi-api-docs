@@ -98,6 +98,16 @@ Em **segundo fator**, `Sim` pede a uma pessoa o segundo fator no login, a menos 
 | `kura:fees:write` | Tarifas | Pessoa, App | O próprio | Sim |
 | `kura:license:read` | Licença | Pessoa, App | O próprio | Não |
 
+### Transaction control
+
+| Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
+|---|---|---|---|---|
+| `mamori:decisions:read` | Decisões | Pessoa, App | O próprio | Não |
+| `mamori:decisions:write` | Decisões | App | O próprio | Sim, e token com DPoP |
+| `mamori:policies:read` | Políticas | Pessoa, App | O próprio | Não |
+| `mamori:policies:write` | Políticas | Pessoa, App | O próprio | Sim |
+| `mamori:policies:publish` | Políticas | Pessoa | O próprio | Recente |
+
 ### Webhooks
 
 | Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |

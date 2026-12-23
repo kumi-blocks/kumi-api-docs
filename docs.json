@@ -184,6 +184,22 @@
         ]
       },
       {
+        "tab": "Transaction control",
+        "groups": [
+          {
+            "group": "Referência",
+            "openapi": "services/mamori/openapi.yaml"
+          },
+          {
+            "group": "Mudanças e erros",
+            "pages": [
+              "services/mamori/changelog",
+              "services/mamori/errors"
+            ]
+          }
+        ]
+      },
+      {
         "tab": "Webhooks",
         "groups": [
           {
