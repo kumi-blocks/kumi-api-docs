@@ -44,6 +44,8 @@ Um `deny` vence um `review`: se os dois aparecem, a decisão é recusada e não 
 
 Aprovar e recusar pedem o segundo fator no login, a não ser que a sua organização o tenha tornado opcional. Um app que tenta responder recebe `403` `KUMI-0004`.
 
+No console, a fila está em **Transaction control**, em **Reviews**. Abra uma transação, confira por que ela foi para revisão e o que foi pedido, escreva o motivo e clique em **Approve** ou **Refuse**. As seções abaixo mostram as mesmas operações pela API.
+
 ### Quem iniciou não aprova
 
 Envie em `initiator.id` o id que a pessoa tem no Kagi, o serviço de identidade da Kumi. É o `sub` do token dela. Se ela tentar aprovar a própria transação, a resposta é `403` `MAMORI-0012`. Recusar, ela pode.

@@ -5,7 +5,7 @@ description: "Regras em CEL, o que fazer com um campo que pode faltar, limites p
 
 Uma política tem **regras**, que olham uma transação por vez, e **limites**, que somam o que já passou. As duas listas são obrigatórias no corpo, e qualquer uma pode ser vazia.
 
-No console, tudo isto está em **Transaction control**: **Policies** para escrever, publicar e reverter, e **Contexts** para ligar uma política a um fluxo. Esta página mostra as mesmas operações pela API, com os campos que o console preenche.
+No console, tudo isto está em **Transaction control**: **Policies** para escrever, publicar e reverter, **Contexts** para ligar uma política a um fluxo, e **Reviews** para responder às revisões. Esta página mostra as mesmas operações pela API, com os campos que o console preenche.
 
 Os ids e as datas dos exemplos são ilustrativos.
 
@@ -288,7 +288,7 @@ Sem `asset`, ele conta as transações de todos os ativos.
 
 ## O prazo das revisões
 
-`review_expires_in`, no corpo da política, diz por quantos segundos uma decisão em `review` espera uma pessoa. O mínimo é 300 (5 minutos), e o máximo, 2678400 (31 dias). Sem o campo, são 86400 (24 horas).
+`review_expires_in`, no corpo da política, diz por quantos segundos uma decisão em `review` espera uma pessoa. O mínimo é 300 (5 minutos), e o máximo, 2678400 (31 dias). Sem o campo, são 86400 (24 horas). No console, é o campo **Time to answer** do rascunho.
 
 O prazo faz parte da versão publicada. Uma revisão já aberta mantém o prazo que recebeu, mesmo que você publique outra versão.
 
