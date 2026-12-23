@@ -25,7 +25,7 @@ flowchart LR
 
 ## Formato e módulos
 
-O nome é `<módulo>:<recurso>:<ação>`, em inglês. O módulo é o serviço, e há um por serviço com API: `kura`, `nagare`, `kanri`, `kiroku` e `kagi`. A ação é `read`, `write` ou um verbo próprio quando alguém precisa de uma sem a outra (`reverse`, `verify`, `lifecycle`, `invite`, `mfa`, `status`).
+O nome é `<módulo>:<recurso>:<ação>`, em inglês. O módulo é o serviço, e há um por serviço com API: `kura`, `mamori`, `nagare`, `kanri`, `kiroku` e `kagi`. A ação é `read`, `write` ou um verbo próprio quando alguém precisa de uma sem a outra (`reverse`, `verify`, `lifecycle`, `invite`, `mfa`, `status`).
 
 O módulo também diz a audiência do token: um escopo `kura:...` só entra em token com `aud` `kura`.
 
@@ -33,7 +33,7 @@ O módulo também diz a audiência do token: um escopo `kura:...` só entra em t
 
 | Módulo | Onde é declarado |
 |---|---|
-| `kura`, `nagare`, `kanri`, `kiroku` | No bloco `x-kumi-scopes` do contrato OpenAPI do próprio produto. `make contracts` regrava `kagi/identity/adapters/catalog/products/*.yaml`, e `make contracts-check` falha quando algum arquivo diverge do contrato |
+| `kura`, `mamori`, `nagare`, `kanri`, `kiroku` | No bloco `x-kumi-scopes` do contrato OpenAPI do próprio produto. `make contracts` regrava `kagi/identity/adapters/catalog/products/*.yaml`, e `make contracts-check` falha quando algum arquivo diverge do contrato |
 | `kagi` | No `scopes.yaml` do catálogo, no repositório do Kagi |
 
 Os arquivos de `products/` são gerados e não se editam à mão. Cada escopo leva uma descrição em inglês e um rótulo `en` e `pt` com a página do console a que serve. `GET /v1/scopes` devolve o catálogo inteiro com as marcas e os profiles de sistema, e qualquer token de um tenant utilizável pode ler.
@@ -56,7 +56,7 @@ Cada escopo pode ter marcas, que mudam como ele é concedido e usado:
 | Marca | Efeito |
 |---|---|
 | `platform_only` | Não é declarada: é o escopo que não aceita nem pessoa nem app. Só se concede no tenant da plataforma. Fora dele, o catálogo o esconde e a concessão é recusada (`scope_platform_only`, `KAGI-0010`) |
-| `money` | Move dinheiro. O produto exige token ligado a DPoP e `amr` com `mfa`; o Kagi não emite sem DPoP |
+| `money` | Move dinheiro. O produto exige token ligado a DPoP e `amr` com `mfa`; o Kagi não emite sem DPoP os da [lista comum](/arquitetura/kagi/conceitos/tokens) |
 | `step_up` | A API exige de uma pessoa o `mfa` no `amr`; app passa; o tenant com segundo fator desligado é dispensado. O console avisa antes; quem recusa é a API |
 | `fresh_mfa` | A API exige `mfa` de no máximo 10 minutos; app é recusado; vale também no tenant com segundo fator desligado |
 | `separated` | Fica fora de todo profile de sistema e se concede escopo a escopo. Nenhum escopo do catálogo atual usa a marca |
@@ -97,6 +97,11 @@ Gerados dos contratos. Para consultar o que cada um faz, o `GET /v1/scopes` traz
 
     Com `step_up`: `kura:limits:write` e `kura:fees:write`. Com `money`: `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`.
   </Accordion>
+  <Accordion title="mamori">
+    `mamori:decisions:read`, `mamori:policies:read`.
+
+    Com `step_up`: `mamori:policies:write`. Com `fresh_mfa`, só pessoa: `mamori:policies:publish`. Com `money`, só app: `mamori:decisions:write`.
+  </Accordion>
   <Accordion title="nagare">
     `nagare:subscriptions:read`, `nagare:subscriptions:write`, `nagare:deliveries:read`, `nagare:deliveries:write`, `nagare:events:read`.
   </Accordion>
@@ -122,7 +127,7 @@ Vêm do binário, são somente leitura e nenhum tenant pode reaproveitar o nome.
 
 | Profile | Onde existe | O que dá |
 |---|---|---|
-| `tenant-admin` | Cliente e plataforma | Todos os escopos de todos os módulos, menos os `platform_only` e os `separated` |
+| `tenant-admin` | Cliente e plataforma | Todos os escopos de todos os módulos, menos os `platform_only`, os `separated` e os que só valem para app |
 | `viewer` | Cliente e plataforma | Toda ação `read` de todo módulo, menos os `platform_only` |
 | `auditor` | Cliente e plataforma | `kiroku:audit:read` e `kiroku:audit:verify` |
 | `platform-operator` | Só a plataforma | Todos os escopos `platform_only` que uma pessoa pode usar e `kagi:audit:read` |
@@ -146,6 +151,8 @@ O tenant cria os profiles dele pela API (`/v1/profiles`), sobre o catálogo. O K
 ### Regra contra escalada
 
 Só se concede o que o autor tem. Vale para todo escopo e para profile, pessoa e app: criar ou mudar profile, `POST /v1/users`, `PUT /v1/users/{user_id}/access`, `POST /v1/apps` e `PUT /v1/apps/{app_id}/scopes`. A conta usa o que o autor tem no banco, não o que o token dele carrega, porque um token enviado ao Kagi só tem escopos do Kagi. Manter um escopo que o alvo já tem não conta como conceder. Violação responde `scope_not_held` (`KAGI-0011`). Trocar o segredo de um app segue a mesma regra, porque o segredo novo é um meio de agir como o app: quem troca precisa ter os escopos dele.
+
+Um escopo que só vale para app, como `mamori:decisions:write`, nenhuma pessoa tem. Quem o concede a um app precisa ter todos os escopos do `tenant-admin`.
 
 Duas regras completam essa:
 

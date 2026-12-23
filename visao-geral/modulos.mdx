@@ -11,12 +11,13 @@ Cada módulo é um repositório da organização `kumi-blocks` no GitHub, com se
 |---|---|---|---|
 | [Kagi](/arquitetura/kagi/visao-geral) | identidade: o único emissor de token da Kumi, construído sobre o Casdoor | pessoas, apps, profiles, escopos, chaves de assinatura, SSO | `auth.kumi.dev/v1` |
 | [Kanri](/arquitetura/kanri/visao-geral) | plano de controle: registro de tenants | tenant, ciclo de vida, plano, contrato, produtos contratados, extensões, licenças | `api.kumi.dev/kanri` |
-| [Kura](/arquitetura/kura/visao-geral) | ledger de partidas dobradas, o produto financeiro | ledgers, contas, transações, saldos, holds, tarifas, titulares | `api.kumi.dev/kura` |
+| [Kura](/arquitetura/kura/visao-geral) | produto: ledger de partidas dobradas | ledgers, contas, transações, saldos, holds, tarifas, titulares | `api.kumi.dev/kura` |
+| [Mamori](/arquitetura/mamori/visao-geral) | produto: controle de transações, com regras e limites | políticas, contextos, decisões, contadores dos limites | `api.kumi.dev/mamori` |
 | [Nagare](/arquitetura/nagare/visao-geral) | extensão: eventos e webhooks para o cliente | assinaturas de webhook, entregas, segredos de assinatura | `api.kumi.dev/nagare` |
 | [Kiroku](/arquitetura/kiroku/visao-geral) | extensão: trilha de auditoria do cliente, à prova de adulteração | entradas da trilha, checkpoints assinados, arquivo mensal | `api.kumi.dev/kiroku` |
 | [Mado](/arquitetura/mado/visao-geral) | console web, com o BFF que guarda a sessão | sessões do console | `console.kumi.dev` |
 
-O Kura é o produto: é o que o cliente contrata. Nagare e Kiroku são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o admin do cliente as liga e desliga. Kagi, Kanri e Mado são a plataforma.
+O Kura e o Mamori são os produtos: é o que o cliente contrata, um deles ou os dois. Nagare e Kiroku são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o admin do cliente as liga e desliga. Kagi, Kanri e Mado são a plataforma.
 
 ## Bibliotecas
 
@@ -28,6 +29,7 @@ flowchart TB
         kagi["Kagi"]
         kanri["Kanri"]
         kura["Kura"]
+        mamori["Mamori"]
         nagare["Nagare"]
         kiroku["Kiroku"]
         mado["Mado"]
@@ -47,7 +49,7 @@ flowchart TB
 
 | Repositório | O que guarda |
 |---|---|
-| `kumi-helm` | os charts de cada serviço (`platform-kagi`, `platform-kanri`, `core-kura`, `platform-nagare`, `platform-kiroku`, `platform-mado`) e da infra do ambiente (`kumi-gateway`, `kumi-postgres`, `kumi-provision`, `kumi-secrets`, `kumi-objectstore`, `kumi-lgtm`) |
+| `kumi-helm` | os charts de cada serviço (`platform-kagi`, `platform-kanri`, `core-kura`, `core-mamori`, `platform-nagare`, `platform-kiroku`, `platform-mado`) e da infra do ambiente (`kumi-gateway`, `kumi-postgres`, `kumi-provision`, `kumi-secrets`, `kumi-objectstore`, `kumi-lgtm`) |
 | `kumi-gitops` | o estado desejado de cada ambiente: o app of apps do Argo CD, as ondas de sync e os values por ambiente |
 | `tools` | os workflows reutilizáveis de CI, CD, release e publicação do contrato, o `kumi-apitools` (lint e quebra de contrato) e a CLI que assina licenças |
 | `architecture` | os ADRs, as decisões de arquitetura numeradas |

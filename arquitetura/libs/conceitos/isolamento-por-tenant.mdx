@@ -77,7 +77,7 @@ O `Gate` é o resolvedor da requisição para cada produto (`registry.NewGate(re
 
 O Gate vale só para a requisição HTTP. Quem consome eventos usa o `tenancy.IDResolver`, porque eventos gravados antes de uma suspensão ainda precisam ser consumidos.
 
-O Kura usa o `registry.Gate` do produto. O Nagare e o Kiroku usam o da extensão; no Kiroku, as leituras passam também com ela desligada. O Kagi e o Kanri não usam o Gate: cada um implementa o próprio resolvedor sobre o banco que tem, e o tenant da plataforma passa sempre.
+O Kura e o Mamori usam o `registry.Gate` do produto. O Nagare e o Kiroku usam o da extensão; no Kiroku, as leituras passam também com ela desligada. O Kagi e o Kanri não usam o Gate: cada um implementa o próprio resolvedor sobre o banco que tem, e o tenant da plataforma passa sempre.
 
 ### Eventos e workers
 
@@ -118,7 +118,7 @@ flowchart TD
 
 Quatro regras de operação seguem dessa mecânica:
 
-- **O role da aplicação não pode ser superusuário nem ter `BYPASSRLS`.** Com esses privilégios o Postgres ignora o RLS sem avisar. Os `migrate` do Kura e do Kiroku recusam como role de aplicação ou de jobs um superusuário, um role com `BYPASSRLS` ou um herdeiro do dono das tabelas.
+- **O role da aplicação não pode ser superusuário nem ter `BYPASSRLS`.** Com esses privilégios o Postgres ignora o RLS sem avisar. Os `migrate` do Kura, do Mamori e do Kiroku recusam como role de aplicação ou de jobs um superusuário, um role com `BYPASSRLS` ou um herdeiro do dono das tabelas.
 - **Jobs que passam por todos os tenants usam um role próprio**, também sem `BYPASSRLS`, e abrem cada transação no tenant da vez, como a API. O papel separado serve à auditoria e a permissões diferentes.
 - **O schema é do produto.** `postgres.NewDB(pool, postgres.WithSchema("kura", "ledger", "catalog"))` põe `kura_ledger` e `kura_catalog`, nessa ordem, no `search_path`. O primeiro é onde o outbox precisa estar. Sem `WithSchema`, toda transação falha antes de tocar no banco.
 - **O outbox grava o `tenant_id` do evento na mesma transação do fato**, sob a mesma política. O relay processa um tenant por vez, cada lote em uma transação com o tenant declarado.
@@ -127,7 +127,7 @@ Em uma transação que falha por serialização ou deadlock, o `InTx` roda a fun
 
 ## Quem usa RLS hoje
 
-As migrações do Kagi, do Kura, do Nagare e do Kiroku têm `FORCE ROW LEVEL SECURITY` nas tabelas com dado de tenant. O Kanri guarda o registro de tenants e as migrações dele não definem políticas de RLS. O Mado só guarda a sessão de quem está logado e também não define políticas.
+As migrações do Kagi, do Kura, do Mamori, do Nagare e do Kiroku têm `FORCE ROW LEVEL SECURITY` nas tabelas com dado de tenant. O Kanri guarda o registro de tenants e as migrações dele não definem políticas de RLS. O Mado só guarda a sessão de quem está logado e também não define políticas.
 
 <Warning>
 Um serviço novo precisa de três coisas ao mesmo tempo: o role da aplicação sem `BYPASSRLS`, `FORCE ROW LEVEL SECURITY` com a política `tenant_id = NULLIF(current_setting('kumi.tenant_id', true), '')::uuid` em toda tabela com dado de tenant, e o `InTx` com o tenant no contexto. Sem qualquer uma, o isolamento deixa de ser do banco e passa a depender de cada `WHERE`.

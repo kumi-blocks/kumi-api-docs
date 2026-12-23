@@ -67,6 +67,7 @@ O `aud` diz a que produto o token serve. A audiência vem do prefixo do escopo, 
 | Prefixo | Audiência |
 |---|---|
 | `kura` | `kura` |
+| `mamori` | `mamori` |
 | `nagare` | `nagare` |
 | `kanri` | `kanri` |
 | `kagi` | `kagi` |
@@ -104,7 +105,7 @@ Não existe sessão do Kagi no navegador. Sair é revogar o refresh token em `/a
 
 ## Revogação
 
-Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. O Kura, o Nagare, o Kiroku, o Kanri e a `/v1` do próprio Kagi o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, encerrar na hora um segredo de app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
+Quando o acesso acaba antes do TTL, o Kagi grava no outbox o evento `kagi.access.revoked.v1`, no tópico `kagi.access.v1`. O Kura, o Mamori, o Nagare, o Kiroku, o Kanri e a `/v1` do próprio Kagi o leem e passam a recusar os tokens da pessoa, do app ou do tenant emitidos antes do instante da revogação. Os casos: desativar a pessoa, resetar o segundo fator dela, apagar um app, encerrar na hora um segredo de app, e um tenant que sai do estado ativo (todos os tokens do tenant). Trocar a senha por recuperação expira os tokens da pessoa no motor.
 
 ## Segredo de um app
 
@@ -171,7 +172,7 @@ A `kumi-auth` faz a segunda trava, independente da do emissor:
 - o `jti` repetido por `(jkt, jti)` é recusado, com memória por réplica;
 - rota cuja permissão está na lista de dinheiro exige token ligado: sem `cnf`, 401 com `WWW-Authenticate: DPoP error="invalid_token"`.
 
-A lista de dinheiro é única, na `kumi-auth` (`MoneyPermissions`): `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`. O Kagi lê a mesma lista para recusar a emissão, e o catálogo de escopos marca esses mesmos três com `money`.
+A lista comum de dinheiro fica na `kumi-auth` (`MoneyPermissions`): `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`. O Kagi lê a mesma lista para recusar a emissão. Cada produto soma os escopos que o próprio contrato marca com `money`, como `mamori:decisions:write`, e recusa neles um token sem DPoP.
 
 ## Segundo fator (MFA)
 

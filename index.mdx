@@ -3,9 +3,9 @@ title: "Kumi"
 description: "Blocos financeiros que um cliente contrata e roda no SaaS ou na própria nuvem."
 ---
 
-A Kumi é um conjunto de blocos para construir produtos financeiros: um ledger de partidas dobradas, identidade, registro de tenants, eventos com webhooks, trilha de auditoria e um console web. Cada bloco é um serviço com repositório, banco e API próprios. Todos partilham as mesmas bibliotecas, o mesmo token e o mesmo jeito de isolar tenants.
+A Kumi é um conjunto de blocos para construir produtos financeiros: um ledger de partidas dobradas, controle de transações, identidade, registro de tenants, eventos com webhooks, trilha de auditoria e um console web. Cada bloco é um serviço com repositório, banco e API próprios. Todos partilham as mesmas bibliotecas, o mesmo token e o mesmo jeito de isolar tenants.
 
-O produto que o cliente contrata é o financeiro, hoje o ledger. A plataforma (identidade, tenants e console) vem junto e não é vendida sozinha. Os eventos com webhooks (Nagare) e a trilha de auditoria (Kiroku) são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o cliente as liga e desliga.
+O cliente contrata os produtos financeiros, hoje dois: o ledger (Kura) e o controle de transações (Mamori), juntos ou separados. A plataforma (identidade, tenants e console) vem junto e não é vendida sozinha. Os eventos com webhooks (Nagare) e a trilha de auditoria (Kiroku) são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o cliente as liga e desliga.
 
 ```mermaid
 flowchart LR
@@ -15,6 +15,7 @@ flowchart LR
     console --> kagi["Kagi: auth.kumi.dev"]
     cliente --> kagi
     borda --> kura["Kura: ledger"]
+    borda --> mamori["Mamori: controle de transações"]
     borda --> kanri["Kanri: tenants"]
     borda --> nagare["Nagare: webhooks"]
     borda --> kiroku["Kiroku: auditoria"]
@@ -26,6 +27,9 @@ flowchart LR
 <CardGroup cols={2}>
   <Card title="Integrar com o Kura" href="/integracao/kura/comece-aqui">
     Do app no console à primeira transação, com exemplos em TypeScript e Go.
+  </Card>
+  <Card title="Integrar com o Mamori" href="/integracao/mamori/comece-aqui">
+    Regras e limites antes de o dinheiro se mover, com qualquer ledger ou gateway.
   </Card>
   <Card title="Módulos" href="/visao-geral/modulos">
     O que cada serviço e biblioteca faz e quem é dono de cada dado.

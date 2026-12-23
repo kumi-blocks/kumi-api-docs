@@ -3,7 +3,7 @@ title: "Kura: visão geral"
 description: "O ledger da Kumi: as duas superfícies de API, os workers, os schemas do Postgres com tabelas particionadas, a outbox e os eventos que o Kura publica."
 ---
 
-O Kura é o ledger da Kumi: o produto financeiro que guarda ledgers, ativos, contas, saldos, lançamentos em partidas dobradas, holds, estornos, tarifas, titulares e fechamentos diários de cada tenant. É o produto que se vende, sobre a plataforma (Kagi, Kanri e Mado) e com as [extensões](/arquitetura/kanri/conceitos/extensoes) Nagare e Kiroku. O repositório é [`kura`](https://github.com/kumi-blocks/kura/tree/develop) e gera um binário, `core-kura`.
+O Kura é o ledger da Kumi: o produto financeiro que guarda ledgers, ativos, contas, saldos, lançamentos em partidas dobradas, holds, estornos, tarifas, titulares e fechamentos diários de cada tenant. É um dos dois produtos que se vendem, junto do [Mamori](/arquitetura/mamori/visao-geral), sobre a plataforma (Kagi, Kanri e Mado) e com as [extensões](/arquitetura/kanri/conceitos/extensoes) Nagare e Kiroku. O repositório é [`kura`](https://github.com/kumi-blocks/kura/tree/develop) e gera um binário, `core-kura`.
 
 O Kura não autentica pessoas (Kagi), não cria tenants (Kanri), não entrega webhooks (Nagare) e não guarda a trilha de auditoria (Kiroku). Ele valida o token que o Kagi emitiu, aceita os tenants que o Kanri publicou e publica um evento para cada mudança.
 

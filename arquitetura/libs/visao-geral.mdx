@@ -5,7 +5,7 @@ description: "As bibliotecas Go que todo serviço da Kumi usa para verificar o t
 
 As bibliotecas ficam no repositório [`libs`](https://github.com/kumi-blocks/libs/tree/develop). Cada pasta `kumi-*` é uma biblioteca com o próprio módulo Go. Elas guardam as regras que todo serviço aplica do mesmo jeito: quem pode chamar a API, de qual tenant é a requisição, como o dado é isolado, como um evento sai e como um erro é respondido.
 
-A regra do [ADR 02](https://github.com/kumi-blocks/architecture/blob/develop/adr/02-validacao-unica.md) explica o motivo: cada validação tem um dono só. Uma regra de borda ou de dados existe em uma implementação, e os seis serviços Go (Kagi, Mado, Kanri, Kura, Nagare e Kiroku) a importam. O resultado é que um serviço novo sobe com o mesmo bootstrap, os mesmos códigos de erro e a mesma forma de publicar eventos.
+A regra do [ADR 02](https://github.com/kumi-blocks/architecture/blob/develop/adr/02-validacao-unica.md) explica o motivo: cada validação tem um dono só. Uma regra de borda ou de dados existe em uma implementação, e os sete serviços Go (Kagi, Mado, Kanri, Kura, Mamori, Nagare e Kiroku) a importam. O resultado é que um serviço novo sobe com o mesmo bootstrap, os mesmos códigos de erro e a mesma forma de publicar eventos.
 
 <Note>
 As bibliotecas não conhecem nenhum serviço. Nenhuma importa o módulo de um produto, e uma regra que vale para um produto só fica no repositório do produto.
@@ -17,17 +17,17 @@ A coluna "Quem usa" lista os serviços que importam a biblioteca no código de p
 
 | Biblioteca | O que dá ao serviço | Quem usa |
 |---|---|---|
-| [`kumi-auth`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth) | Verifica o access token pelo JWKS, monta a política de escopos a partir do OpenAPI, exige DPoP e MFA nos escopos de dinheiro e o segundo fator nos escopos marcados, recarrega o JWKS na rotação de chave, recusa token revogado por evento e entrega o registro de acesso. Detalhes em [autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis) | Kagi, Mado, Kanri, Kura, Nagare, Kiroku, `tools` |
-| [`kumi-core`](https://github.com/kumi-blocks/libs/tree/develop/kumi-core) | Catálogo de erros `KUMI-*` e o corpo problem+json, ids UUIDv7, dinheiro, paginação por cursor e relógio. Detalhes em [erros](/arquitetura/libs/conceitos/erros) | os seis serviços e `tools` |
-| [`kumi-events`](https://github.com/kumi-blocks/libs/tree/develop/kumi-events) | CloudEvents sobre Kafka ou Redpanda: relay do outbox, consumidor com inbox, retry e DLQ, convivência de versões e contrato AsyncAPI | Kagi, Kanri, Kura, Nagare, Kiroku |
+| [`kumi-auth`](https://github.com/kumi-blocks/libs/tree/develop/kumi-auth) | Verifica o access token pelo JWKS, monta a política de escopos a partir do OpenAPI, exige DPoP e MFA nos escopos de dinheiro e o segundo fator nos escopos marcados, recarrega o JWKS na rotação de chave, recusa token revogado por evento e entrega o registro de acesso. Detalhes em [autenticação nas APIs](/arquitetura/libs/conceitos/autenticacao-nas-apis) | Kagi, Mado, Kanri, Kura, Mamori, Nagare, Kiroku, `tools` |
+| [`kumi-core`](https://github.com/kumi-blocks/libs/tree/develop/kumi-core) | Catálogo de erros `KUMI-*` e o corpo problem+json, ids UUIDv7, dinheiro, paginação por cursor e relógio. Detalhes em [erros](/arquitetura/libs/conceitos/erros) | os sete serviços e `tools` |
+| [`kumi-events`](https://github.com/kumi-blocks/libs/tree/develop/kumi-events) | CloudEvents sobre Kafka ou Redpanda: relay do outbox, consumidor com inbox, retry e DLQ, convivência de versões e contrato AsyncAPI | Kagi, Kanri, Kura, Mamori, Nagare, Kiroku |
 | [`kumi-keys`](https://github.com/kumi-blocks/libs/tree/develop/kumi-keys) | Porta de chaves: assinatura ES256 e cifra de segredos, por chave local, Vault Transit ou AWS KMS | Kagi, Mado, Nagare, Kiroku, `tools` |
-| [`kumi-license`](https://github.com/kumi-blocks/libs/tree/develop/kumi-license) | Formato e verificação offline da licença assinada, presa ao `tenants.json` pelo hash. Licença vencida recusa operação administrativa com `KUMI-0017` | Kura, Nagare, `tools` |
-| [`kumi-openapi`](https://github.com/kumi-blocks/libs/tree/develop/kumi-openapi) | Serve o OpenAPI gerado do código com Swagger UI embutido e leva o catálogo de erros para o huma | os seis serviços |
-| [`kumi-ratelimit`](https://github.com/kumi-blocks/libs/tree/develop/kumi-ratelimit) | Rate limit do plano por tenant e produto, em memória ou no Valkey | Kura, Nagare, Kiroku |
-| [`kumi-runtime`](https://github.com/kumi-blocks/libs/tree/develop/kumi-runtime) | Bootstrap do binário: configuração por ambiente, `RUN_MODE`, `/healthz` e `/readyz`, shutdown e OpenTelemetry | os seis serviços |
+| [`kumi-license`](https://github.com/kumi-blocks/libs/tree/develop/kumi-license) | Formato e verificação offline da licença assinada, presa ao `tenants.json` pelo hash. Licença vencida recusa operação administrativa com `KUMI-0017` | Kura, Mamori, Nagare, `tools` |
+| [`kumi-openapi`](https://github.com/kumi-blocks/libs/tree/develop/kumi-openapi) | Serve o OpenAPI gerado do código com Swagger UI embutido e leva o catálogo de erros para o huma | os sete serviços |
+| [`kumi-ratelimit`](https://github.com/kumi-blocks/libs/tree/develop/kumi-ratelimit) | Rate limit do plano por tenant e produto, em memória ou no Valkey | Kura, Mamori, Nagare, Kiroku |
+| [`kumi-runtime`](https://github.com/kumi-blocks/libs/tree/develop/kumi-runtime) | Bootstrap do binário: configuração por ambiente, `RUN_MODE`, `/healthz` e `/readyz`, shutdown e OpenTelemetry | os sete serviços |
 | [`kumi-storage`](https://github.com/kumi-blocks/libs/tree/develop/kumi-storage) | Porta de object storage com S3, MinIO, Azure Blob, Google Cloud Storage e diretório local. Detalhes em [armazenamento](/arquitetura/libs/fluxos/armazenamento) | Kagi, Kiroku |
-| [`kumi-store`](https://github.com/kumi-blocks/libs/tree/develop/kumi-store) | Pool do Postgres, transação por tenant com RLS e o outbox | os seis serviços |
-| [`kumi-tenancy`](https://github.com/kumi-blocks/libs/tree/develop/kumi-tenancy) | Tenant no contexto a partir do `tid` verificado e o registro de tenants que o Kanri publica. Detalhes em [isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant) | os seis serviços e `tools` |
+| [`kumi-store`](https://github.com/kumi-blocks/libs/tree/develop/kumi-store) | Pool do Postgres, transação por tenant com RLS e o outbox | os sete serviços |
+| [`kumi-tenancy`](https://github.com/kumi-blocks/libs/tree/develop/kumi-tenancy) | Tenant no contexto a partir do `tid` verificado e o registro de tenants que o Kanri publica. Detalhes em [isolamento por tenant](/arquitetura/libs/conceitos/isolamento-por-tenant) | os sete serviços e `tools` |
 | [`kumi-testkit`](https://github.com/kumi-blocks/libs/tree/develop/kumi-testkit) | Contêineres, tenants, token local e asserts de CloudEvents para os testes de integração | os testes de todos os serviços |
 
 ## Como as bibliotecas se apoiam

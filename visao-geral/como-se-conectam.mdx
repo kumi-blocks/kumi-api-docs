@@ -8,7 +8,7 @@ Os serviços da Kumi não se chamam a cada requisição para decidir se atendem.
 | Mecanismo | Dono | Quem consome | Como chega |
 |---|---|---|---|
 | Token de acesso | Kagi | todo serviço com API | JWT ES256 verificado com o JWKS do Kagi |
-| Registro de tenants | Kanri | Kura, Nagare, Kiroku | tópico compactado `kanri.tenant.v1`, em memória em cada processo |
+| Registro de tenants | Kanri | Kura, Mamori, Nagare, Kiroku | tópico compactado `kanri.tenant.v1`, em memória em cada processo |
 | Eventos de domínio | cada serviço que muda dado | Nagare, Kiroku | outbox na transação, relay para o Redpanda |
 | Registros de acesso | `kumi-auth`, em cada serviço | Kiroku | log OTLP para o Collector, que escreve em `kumi.access.v1` |
 
@@ -52,7 +52,7 @@ Uma pessoa entra pelo console. O Mado pede ao Kagi o login pela API de sign-in, 
 flowchart LR
     nav["Navegador"] -->|"cookie de sessão"| mado["Mado BFF"]
     mado -->|"sign-in e refresh"| kagi["Kagi"]
-    mado -->|"token da pessoa"| prod["Kanri, Kura, Nagare, Kiroku"]
+    mado -->|"token da pessoa"| prod["Kanri, Kura, Mamori, Nagare, Kiroku"]
 ```
 
 ## Um tenant novo
@@ -61,4 +61,4 @@ O operador da Kumi cria o tenant no Kanri. O Kanri grava o tenant e o contrato, 
 
 ## Licença
 
-Em toda instalação, o Kura e o Nagare leem uma licença assinada pela Kumi, num Secret do ambiente, e conferem a assinatura sem rede, com as chaves públicas que o binário embute. A licença diz quais produtos e até quando. No BYOC, sem o Kanri na instalação, o registro de tenants chega num `tenants.json` entregue com a licença, e a licença leva o hash dele. O Kanri da Kumi monta os dois a partir do contrato; a assinatura é offline ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).
+Em toda instalação, o Kura, o Mamori e o Nagare leem uma licença assinada pela Kumi, num Secret do ambiente, e conferem a assinatura sem rede, com as chaves públicas que o binário embute. A licença diz quais produtos e até quando. No BYOC, sem o Kanri na instalação, o registro de tenants chega num `tenants.json` entregue com a licença, e a licença leva o hash dele. O Kanri da Kumi monta os dois a partir do contrato; a assinatura é offline ([Licenciamento](/arquitetura/kanri/fluxos/licenciamento)).

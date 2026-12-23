@@ -1,6 +1,6 @@
 ---
 title: "Mado: visão geral"
-description: "O console web da Kumi: o BFF em Go, a SPA, a sessão no Postgres e como o Mado fala com Kagi, Kanri, Kura, Nagare e Kiroku."
+description: "O console web da Kumi: o BFF em Go, a SPA, a sessão no Postgres e como o Mado fala com Kagi, Kanri, Kura, Mamori, Nagare e Kiroku."
 ---
 
 O Mado é o console web da Kumi. É por ele que o admin de um cliente gerencia equipe, apps, login, ledger, eventos, auditoria e extensões, e que o operador da Kumi gerencia tenants, planos e licenças. O desenho está no [ADR 24](https://github.com/kumi-blocks/architecture/blob/develop/adr/24-mado-console-web.md).
@@ -47,6 +47,7 @@ flowchart LR
     KAGI["Kagi"]
     KANRI["Kanri"]
     KURA["Kura"]
+    MAMORI["Mamori"]
     NAGARE["Nagare"]
     KIROKU["Kiroku"]
   end
@@ -61,6 +62,7 @@ flowchart LR
   CMD -->|"API de login e OIDC"| KAGI
   CMD -->|"token DPoP por produto"| KANRI
   CMD -->|"token DPoP por produto"| KURA
+  CMD -->|"token DPoP por produto"| MAMORI
   CMD -->|"token DPoP por produto"| NAGARE
   CMD -->|"token DPoP por produto"| KIROKU
 ```
@@ -159,7 +161,7 @@ A sessão fica no Postgres do Mado (`DATABASE_URL`). Não há RLS, porque a tabe
 | `MADO_KAGI_ISSUER` | obrigatória | issuer OIDC do Kagi |
 | `MADO_UPSTREAM_KAGI_URL` | obrigatória | o Kagi é sempre necessário: as telas da organização são dele |
 | `MADO_UPSTREAM_KANRI_URL` | obrigatória com `MADO_CONTRACT_SOURCE=kanri` | idem para o Kanri |
-| `MADO_UPSTREAM_KURA_URL`, `MADO_UPSTREAM_NAGARE_URL`, `MADO_UPSTREAM_KIROKU_URL` | vazio | produto sem URL não está instalado |
+| `MADO_UPSTREAM_KURA_URL`, `MADO_UPSTREAM_MAMORI_URL`, `MADO_UPSTREAM_NAGARE_URL`, `MADO_UPSTREAM_KIROKU_URL` | vazio | produto sem URL não está instalado |
 | `MADO_PLATFORM_TENANT_ID` | vazio | `tid` que abre a área de operação. Vazio no BYOC |
 | `MADO_CONTRACT_SOURCE`, `TENANCY_FEED_FILE` | `kanri`, `/etc/kumi/tenancy/tenants.json` | de onde vem o contratado |
 | `MADO_CLIENT_SIGNING_RING` | `mado-client` | anel da chave do `private_key_jwt` |
@@ -174,7 +176,7 @@ A sessão fica no Postgres do Mado (`DATABASE_URL`). Não há RLS, porque a tabe
 |---|---|
 | [Kagi](/arquitetura/kagi/visao-geral) | API de login (`/v1/sign-in/*`), endpoint de token, revogação, discovery OIDC e a `/v1` de pessoas, profiles, apps e políticas |
 | [Kanri](/arquitetura/kanri/visao-geral) | o contrato do tenant, as extensões, as licenças e a operação de tenants e planos |
-| [Kura](/arquitetura/kura/visao-geral), [Nagare](/arquitetura/nagare/visao-geral), [Kiroku](/arquitetura/kiroku/visao-geral) | as operações que as telas de ledger, eventos e auditoria chamam. Na instalação do cliente, o Kura também responde a licença instalada |
+| [Kura](/arquitetura/kura/visao-geral), [Mamori](/arquitetura/mamori/visao-geral), [Nagare](/arquitetura/nagare/visao-geral), [Kiroku](/arquitetura/kiroku/visao-geral) | as operações que as telas de ledger, controle de transações, eventos e auditoria chamam. Na instalação do cliente, o Kura também responde a licença instalada |
 | `kumi-keys` | cifra das sessões e assinatura da chave do console |
 | Postgres | as sessões |
 

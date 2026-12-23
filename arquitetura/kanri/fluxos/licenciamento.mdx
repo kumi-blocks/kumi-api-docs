@@ -38,7 +38,7 @@ Cada versão lista os termos por produto, sem preço, e pode pôr limites nas ex
 
 | Campo | Regra |
 |---|---|
-| nome do produto | o que se vende, hoje `kura`; ao menos um produto por versão. `nagare` e `kiroku` aqui são recusados |
+| nome do produto | o que se vende, hoje `kura` e `mamori`; ao menos um produto por versão. `nagare` e `kiroku` aqui são recusados |
 | `extensions` | opcional; `rate` e `resource_limits` de `nagare` e `kiroku` |
 | `rate` | opcional; `rps` maior que 0 e `burst` ao menos 1 |
 | `resource_limits` | mapa de nome para inteiro maior ou igual a 0 |
@@ -53,7 +53,7 @@ O contrato carrega mais campos do que os produtos aplicam hoje. Esta tabela sepa
 | Campo | Onde vai | Estado no código |
 |---|---|---|
 | Estado do tenant e produto contratado | registro em memória de cada produto | **Aplicado.** O `Gate` da `kumi-tenancy` recusa tenant que não está `active` (401 `KUMI-0013`) e produto fora do mapa (403 `KUMI-0003`) |
-| `rate` | `products` e `extensions` no registro | **Carregado, não aplicado.** Kura, Nagare e Kiroku limitam com o padrão da instalação (`RATELIMIT_DEFAULT_*`), igual para todo tenant. A `kumi-ratelimit` aceita uma política por tenant, mas os produtos não a ligam ao registro |
+| `rate` | `products` e `extensions` no registro | **Aplicado.** Kura, Mamori, Nagare e Kiroku limitam cada tenant com a taxa do contrato (429 `KUMI-0012`). Sem ela, vale o padrão da instalação (`RATELIMIT_DEFAULT_*`) |
 | `resource_limits` | `products.<produto>.resource_limits` no registro | **Carregado, não aplicado.** Nenhum produto lê o campo |
 | `usage_blocked` | `products.<produto>.usage_blocked` no registro | O `Gate` recusa com 403 `KUMI-0016` quando é verdadeiro, mas o Kanri **nunca** o marca: sai sempre falso |
 | `meters` e `quota_policy` | ficam só no Kanri | **Guardados, sem uso.** Não entram no registro nem há medição de uso no Kanri |
@@ -105,7 +105,7 @@ O mapa `products` do registro responde "este tenant contratou o produto X?". O b
 
 ## A licença
 
-A licença é um arquivo assinado por instalação. Ela existe em todo cenário, inclusive no SaaS, e vale para Kura e Nagare: cada um verifica o arquivo sozinho, sem rede. O Kiroku não confere licença: situação comercial não para a trilha de auditoria.
+A licença é um arquivo assinado por instalação. Ela existe em todo cenário, inclusive no SaaS, e vale para Kura, Mamori e Nagare: cada um verifica o arquivo sozinho, sem rede. O Kiroku não confere licença: situação comercial não para a trilha de auditoria.
 
 ### Formato
 
@@ -179,7 +179,7 @@ No BYOC não há tópico Kafka. O `tenants.json` é uma lista JSON de registros,
 
 A regra vale nos dois sentidos:
 
-| `TENANCY_FEED` | Licença exigida no Kura e no Nagare |
+| `TENANCY_FEED` | Licença exigida no Kura, no Mamori e no Nagare |
 |---|---|
 | `file` | com `registry_sha256` igual ao SHA-256 do arquivo |
 | `kafka` | sem `registry_sha256` |
@@ -238,7 +238,7 @@ O `Checker` da `kumi-license`:
 - **Num reload do `tenants.json`** que não bate, o serviço relê a licença e compara de novo. Se ainda não bate, segue com o último arquivo bom, conta em `kumi.license.registry_mismatch` e tenta na leitura seguinte. Um par errado não derruba nada na hora, mas impede o próximo pod de subir.
 - **`GET /kura/v1/license`** (`kura:license:read`) mostra id, produtos, prazo, estado e `registry_matches` da licença instalada, nunca o token. No nosso SaaS responde 404 `KUMI-0005`.
 - **Estados:** `active`, `expiring` a partir de `warn_days` antes do vencimento (log em `WARN`, sem tirar o produto de pronto) e `expired` a partir de `expires_at` (log em `ERROR`). Não há carência separada: o aviso faz esse papel.
-- **O que a licença vencida bloqueia:** só operações administrativas e upgrades, com 403 `KUMI-0017` `license_expired`. Hoje isso é a criação de ledger no Kura, a criação de assinatura de webhook no Nagare e o `migrate up` dos dois. **O caminho do dinheiro não passa pela licença**: nada é checado por requisição fora dessas rotas.
+- **O que a licença vencida bloqueia:** só operações administrativas e upgrades, com 403 `KUMI-0017` `license_expired`. Hoje isso é a criação de ledger no Kura, a criação de política no Mamori, a criação de assinatura de webhook no Nagare e o `migrate up` dos três. **O caminho do dinheiro não passa pela licença**: nada é checado por requisição fora dessas rotas.
 - **Métrica:** `kumi.license.days_remaining` (`kumi_license_days_remaining` no Prometheus), negativa depois do vencimento.
 
 O relógio é o do sistema, sem anti-adulteração. Quem garante o cumprimento é o contrato: a licença evita uso por engano e dá ao suporte um fato verificável.

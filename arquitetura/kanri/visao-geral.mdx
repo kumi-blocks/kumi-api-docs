@@ -5,7 +5,7 @@ description: "O plano de controle da Kumi: dono do tenant, do contrato e do cat�
 
 O Kanri é o plano de controle da Kumi. Ele é o dono do **tenant**: cria, suspende, reativa e encerra, guarda o contrato (plano e produtos) e as [extensões](/arquitetura/kanri/conceitos/extensoes), cuida das [licenças](/arquitetura/kanri/fluxos/licenciamento) e publica o estado inteiro de cada tenant para os produtos. É um repositório, um módulo Go e um binário, `platform-kanri`.
 
-Ele ocupa o papel do antigo Hashira (ADR 09). A diferença de fundo é que o Kanri **não cria nada dentro dos produtos**: os dados de cada produto ficam isolados por RLS na coluna `tenant_id` (ADR 21), então um tenant novo não exige provisionamento em Kura, Nagare ou Kiroku. Ele só aparece no registro e passa a ser atendido.
+Ele ocupa o papel do antigo Hashira (ADR 09). A diferença de fundo é que o Kanri **não cria nada dentro dos produtos**: os dados de cada produto ficam isolados por RLS na coluna `tenant_id` (ADR 21), então um tenant novo não exige provisionamento em Kura, Mamori, Nagare ou Kiroku. Ele só aparece no registro e passa a ser atendido.
 
 ## Papel na Kumi
 
@@ -37,7 +37,7 @@ flowchart LR
     reg[("kanri.tenant.v1: compactado, 1 partição")]
     aud[("kanri.audit.v1: 3 partições, 7 dias")]
     kagi["Kagi: PUT /v1/tenants/id"]
-    prod["Kura, Nagare, Kiroku: registro em memória"]
+    prod["Kura, Mamori, Nagare, Kiroku: registro em memória"]
     kiroku["Kiroku: trilha de auditoria"]
 
     ops --> api
@@ -91,7 +91,7 @@ A tabela `audit_log` foi removida (migração 00002): a auditoria vai para o Kir
 | `byoc` | cliente que roda a própria instalação; exige `contract_ends_on` | nenhum produto e só o `kiroku`, sempre ligado, para a trilha da conta |
 | `platform` | a própria Kumi, com o id de `KANRI_PLATFORM_TENANT_ID` | o mesmo do `byoc` |
 
-O tipo nunca muda. O Kanri cria a linha `platform` ao subir, sem plano nem ciclo de vida, fora da listagem de tenants. Kura e Nagare não abrem laços para tenants `byoc` e `platform`.
+O tipo nunca muda. O Kanri cria a linha `platform` ao subir, sem plano nem ciclo de vida, fora da listagem de tenants. Kura, Mamori e Nagare não abrem laços para tenants `byoc` e `platform`.
 
 ## O que o worker faz
 
@@ -175,7 +175,7 @@ O bloco `x-kumi-scopes` do contrato declara cada escopo com descrição, rótulo
 | [Kagi](/arquitetura/kagi/visao-geral) | Kanri chama; Kanri é chamado com token do Kagi | `PUT /v1/tenants/{tenant_id}` com o app do Kanri (`<tenant da plataforma>.kanri`, o único que o Kagi aceita nessa rota), a chave própria dele e escopo `kagi:tenants:apply`, com os produtos e as extensões disponíveis; os tokens que chegam ao Kanri são verificados pela `kumi-auth` com as chaves do Kagi |
 | Postgres | Kanri usa | estado do Kanri; `DATABASE_MIGRATION_URL` opcional para as migrações |
 | Kafka | Kanri publica | `kanri.tenant.v1` e `kanri.audit.v1` |
-| Kura, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |
+| Kura, Mamori, Nagare, Kiroku | leem | o tópico, pela `kumi-tenancy/registry`, ou o arquivo `tenants.json` no BYOC |
 | [Mado](/arquitetura/mado/visao-geral) | chama | o console opera o Kanri com o token da pessoa: tenants, planos, licenças e registro; o cliente vê o contrato, liga e desliga as extensões e baixa as licenças |
 | Kiroku | lê | os fatos de `kanri.audit.v1` |
 

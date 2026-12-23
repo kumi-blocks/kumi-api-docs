@@ -3,7 +3,7 @@ title: "Kagi: visão geral"
 description: "O serviço de identidade da Kumi: quem emite os tokens, guarda as pessoas de cada tenant e como é construído sobre o Casdoor."
 ---
 
-O Kagi é o serviço de identidade da Kumi. Ele é o único emissor de token da plataforma: Kura, Nagare, Kanri, Kiroku e o próprio Kagi aceitam só tokens que ele assinou. Também guarda, para a plataforma e para cada tenant, as pessoas, os apps M2M, os profiles, os provedores de SSO, os domínios verificados, a lista de IPs e a marca.
+O Kagi é o serviço de identidade da Kumi. Ele é o único emissor de token da plataforma: Kura, Mamori, Nagare, Kanri, Kiroku e o próprio Kagi aceitam só tokens que ele assinou. Também guarda, para a plataforma e para cada tenant, as pessoas, os apps M2M, os profiles, os provedores de SSO, os domínios verificados, a lista de IPs e a marca.
 
 Ele é um fork do [Casdoor](https://github.com/casdoor/casdoor) v4.29.0 (Apache 2.0), mantido como código da Kumi. É um repositório, um módulo Go e um binário.
 
@@ -44,7 +44,7 @@ flowchart LR
     keyport["Porta de chaves: kumi-keys"]
     kafka[("Kafka")]
     storage["kumi-storage: logos"]
-    products["Kura, Nagare, Kanri, Kiroku"]
+    products["Kura, Mamori, Nagare, Kanri, Kiroku"]
     kiroku["Kiroku"]
 
     mado --> filter
@@ -136,8 +136,8 @@ O Kagi publica pelo outbox, na mesma transação da mudança:
 | Tópico | Evento | Quem lê |
 |---|---|---|
 | `kagi.audit.v1` | `kagi.audit.recorded.v1` | Kiroku |
-| `kagi.access.v1` | `kagi.access.revoked.v1` | Kura, Nagare, Kiroku, Kanri e o próprio Kagi, pela `kumi-auth` |
-| `kagi.key.v1` | `kagi.key.rotated.v1` | Kura, Nagare, Kiroku, Kanri e o próprio Kagi, pela `kumi-auth` |
+| `kagi.access.v1` | `kagi.access.revoked.v1` | Kura, Mamori, Nagare, Kiroku, Kanri e o próprio Kagi, pela `kumi-auth` |
+| `kagi.key.v1` | `kagi.key.rotated.v1` | Kura, Mamori, Nagare, Kiroku, Kanri e o próprio Kagi, pela `kumi-auth` |
 
 Os três tópicos precisam existir antes do Kagi. O `/readyz` só responde 200 depois da primeira leitura de `kagi.access.v1`, e um tópico vazio basta: a primeira subida não espera nenhum login nem token. Em um banco vazio, o Kagi cria a chave de assinatura antes de abrir a porta HTTP.
 

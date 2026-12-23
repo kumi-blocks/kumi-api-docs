@@ -63,7 +63,7 @@ A réplica só fica pronta depois de ler o tópico até o ponto em que ele estav
 
 ### Dinheiro: DPoP e MFA
 
-Um escopo de dinheiro (`kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write` são o piso em `auth.MoneyPermissions`; o serviço soma os marcados como `money` no próprio contrato) só aceita token vinculado a uma chave DPoP (`cnf.jkt`, RFC 9449). A requisição manda `Authorization: DPoP <token>` e uma prova válida no header `DPoP`. A prova confere método, URL, hash do token, janela de tempo e `jti`, e cada prova só vale uma vez por réplica. Para um token de pessoa, o `amr` precisa trazer `mfa`, a menos que o token venha com `kumi_mfa: optional`. Token de app não tem segundo fator, e a ausência do `amr` sozinha nunca dispensa o DPoP.
+Um escopo de dinheiro (`kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write` são o piso em `auth.MoneyPermissions`; o serviço soma os marcados como `money` no próprio contrato, como `mamori:decisions:write`) só aceita token vinculado a uma chave DPoP (`cnf.jkt`, RFC 9449). A requisição manda `Authorization: DPoP <token>` e uma prova válida no header `DPoP`. A prova confere método, URL, hash do token, janela de tempo e `jti`, e cada prova só vale uma vez por réplica. Para um token de pessoa, o `amr` precisa trazer `mfa`, a menos que o token venha com `kumi_mfa: optional`. Token de app não tem segundo fator, e a ausência do `amr` sozinha nunca dispensa o DPoP.
 
 ## Segundo fator por escopo
 
@@ -90,6 +90,8 @@ A folga de relógio (`AUTH_LEEWAY`) vale para o `auth_time`. Sem `auth_time`, o 
 | Registrar e cancelar licença | `kanri:licenses:issue` | `fresh_mfa` |
 | Ligar e desligar Nagare ou Kiroku | `kanri:extensions:write` | `fresh_mfa` |
 | Limite de cheque especial, tarifas | `kura:limits:write`, `kura:fees:write` | `step_up` |
+| Criar política de transação e mudar o rascunho | `mamori:policies:write` | `step_up` |
+| Publicar e reverter política, mudar um contexto | `mamori:policies:publish` | `fresh_mfa` |
 | Exportar a trilha, mudar a configuração dela | `kiroku:exports:write`, `kiroku:settings:write` | `step_up` |
 | Mudanças de acesso e segurança no Kagi | os escopos do Kagi marcados | `step_up`, com 403 `KAGI-0012` |
 
@@ -135,7 +137,7 @@ O que a política guarda de cada operação:
 
 ### Um escopo por operação
 
-Toda operação precisa nomear **exatamente um** escopo do esquema, na própria `security` ou na `security` do documento, ou declarar `x-kumi-open`. Operação sem um dos dois, com mais de um escopo, ou com escopo malformado faz a partida do serviço falhar, e não a requisição. O escopo é `recurso:ação` em minúsculas, com o recurso podendo ter partes, como `kura:transactions:write`. Um produto com rotas de dinheiro documentadas sob outro esquema (o Kura usa `dpopAuth`) passa o nome dele como esquema extra.
+Toda operação precisa nomear **exatamente um** escopo do esquema, na própria `security` ou na `security` do documento, ou declarar `x-kumi-open`. Operação sem um dos dois, com mais de um escopo, ou com escopo malformado faz a partida do serviço falhar, e não a requisição. O escopo é `recurso:ação` em minúsculas, com o recurso podendo ter partes, como `kura:transactions:write`. Um produto com rotas de dinheiro documentadas sob outro esquema (o Kura e o Mamori usam `dpopAuth`) passa o nome dele como esquema extra.
 
 Em tempo de requisição, uma rota que não está na política responde `403`. Os padrões marcados como "só autenticado" (`authenticatedOnly`) exigem apenas um token válido, o que serve para o 404 genérico.
 
@@ -153,7 +155,7 @@ O bloco `x-kumi-scopes` na raiz do contrato (módulo, escopos, quem os chama, r�
 
 ### Quando o serviço não usa o OpenAPI
 
-Os cinco serviços com API, o Kagi inclusive, montam a política do OpenAPI. Um serviço sem contrato, como um gRPC, monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para `auth.Scope`. O `auth.Scope` é o mesmo que o contrato declara, com as mesmas regras: sem `callers` e `tenant`, o serviço não sobe. Só o contrato pode ter um escopo sobre o tenant de um cliente (`tenant: customers`).
+Os seis serviços com API, o Kagi inclusive, montam a política do OpenAPI. Um serviço sem contrato, como um gRPC, monta a dele com `auth.NewRoutePolicy`, a partir de um mapa de padrão para `auth.Scope`. O `auth.Scope` é o mesmo que o contrato declara, com as mesmas regras: sem `callers` e `tenant`, o serviço não sobe. Só o contrato pode ter um escopo sobre o tenant de um cliente (`tenant: customers`).
 
 ## Respostas de erro
 

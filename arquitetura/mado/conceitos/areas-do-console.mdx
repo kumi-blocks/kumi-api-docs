@@ -20,7 +20,7 @@ A área vem do `tid` da sessão, nunca de uma escolha da pessoa. No login, se o 
 
 O proxy segue os `callers` do contrato ([ADR 42](https://github.com/kumi-blocks/architecture/blob/develop/adr/42-padrao-unico-de-acesso.md)): a área `tenant` só encaminha operações que aceitam uma pessoa, e a área `platform`, as que aceitam uma pessoa ou um operador. Uma operação de outro chamador, como a de um serviço, responde `404` com `MADO-0004`.
 
-O operador da Kumi nunca chega a dado de cliente pelo console. Isso é imposto no BFF (`domain.IsReachable`): uma chamada da área `platform` a Kura ou Nagare responde `404` com `MADO-0004`, mesmo que o produto também recusasse o token. O Kiroku entra na área `platform` só para a trilha dos atos da própria Kumi. Não há personificação.
+O operador da Kumi nunca chega a dado de cliente pelo console. Isso é imposto no BFF (`domain.IsReachable`): uma chamada da área `platform` a Kura, Mamori ou Nagare responde `404` com `MADO-0004`, mesmo que o produto também recusasse o token. O Kiroku entra na área `platform` só para a trilha dos atos da própria Kumi. Não há personificação.
 
 ## O que o menu mostra
 
@@ -66,6 +66,7 @@ O menu fica em `web/src/lib/nav.ts`. Um item aparece quando a sessão pode chama
 |---|---|
 | Início | visão geral (sempre) |
 | Ledger | ledgers, ativos, titulares, holds (`kura.list*`) |
+| Controle de transações | políticas e contextos do Mamori (`mamori.listPolicies`, `mamori.listContexts`) |
 | Eventos | webhooks e stream (`nagare.listSubscriptions`, `nagare.listEvents`). Somem com o Nagare desligado |
 | Auditoria | trilha (`kiroku.listEntries`), que continua com a marca **Off** quando o Kiroku está desligado; mudanças de acesso, a trilha do Kagi (`kagi.listAudit`, só na área `platform`) |
 | Acesso | equipe, profiles, apps (`kagi.listUsers`, `kagi.listProfiles`, `kagi.listApps`) |
@@ -151,6 +152,7 @@ Os profiles de sistema e as regras de cada um (quais escopos entram em `tenant-a
 O editor de profiles (`web/src/routes/org`) tem:
 
 - uma grade por módulo, só dos módulos que o tenant tem (Kagi e Kanri sempre; um produto só se contratado), com uma linha por recurso e as colunas de leitura, escrita e ações próprias;
+- só escopos que uma pessoa pode ter: os que só valem para app, como `mamori:decisions:write`, aparecem no editor de apps;
 - escopos que a pessoa que edita não tem aparecem desabilitados: o Kagi recusa conceder um escopo que o autor não tem (`KAGI-0011`), então o editor mantém o que já está e não deixa adicionar;
 - uma prévia das páginas do console que a pessoa com aquele profile verá, calculada no navegador pelo menu e pelo `GET /bff/catalog`, sem chamar produto;
 - o aviso de quantas pessoas o profile afeta (`users_count`). Apagar um profile em uso falha com `KAGI-0022`.

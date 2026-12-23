@@ -7,7 +7,7 @@ A Kumi separa três coisas:
 
 | Tipo | Quais | Como entra |
 |---|---|---|
-| Produto | o que se vende, hoje o `kura` | pelo contrato |
+| Produto | o que se vende, hoje o `kura` e o `mamori` | pelo contrato |
 | Extensão | `nagare` (eventos e webhooks) e `kiroku` (trilha de auditoria) | vem com qualquer produto; o cliente liga e desliga |
 | Plataforma | `kagi`, `kanri`, `mado` | não aparece em contrato |
 
@@ -73,7 +73,7 @@ sequenceDiagram
 | API | 403 `KUMI-0018` em toda rota | leitura, verificação e export abertos; `PUT /kiroku/v1/settings` responde 403 `KUMI-0018` |
 | Loops por tenant | os rápidos param; uma passada por hora cuida do que já existe | os rápidos param; uma passada por hora assina, arquiva, exporta, publica e purga |
 | Dados guardados | assinaturas e segredos ficam; entregas pendentes terminam como `dead`, com o motivo | nada é apagado antes da hora: retenção e arquivo seguem |
-| Acessos | | Kura e Nagare param de emitir registros de acesso do tenant; o Kiroku descarta os que chegam |
+| Acessos | | Kura, Mamori e Nagare param de emitir registros de acesso do tenant; o Kiroku descarta os que chegam |
 
 <Warning>
 **O período desligado não se recupera.** Não há captura retroativa. No Kiroku, a cadeia de hash não quebra, e o primeiro fato de um recurso depois da volta aparece como linha de base. No Nagare, ao religar as assinaturas voltam a receber os eventos novos; as entregas `dead` só saem por `retry`, `replays` ou `recover`.

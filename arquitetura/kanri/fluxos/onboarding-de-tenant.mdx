@@ -9,10 +9,10 @@ Este fluxo vai da criação do tenant até o primeiro login de quem administra o
 |---|---|
 | Kanri | cria o tenant, guarda o contrato e publica o estado |
 | Kagi | cria a organização e o app do console, e depois manda o convite do primeiro admin |
-| Kura, Nagare, Kiroku | passam a atender o tenant quando o registro diz `active`; o Kura com o produto contratado, o Nagare e o Kiroku com a extensão ligada |
+| Kura, Mamori, Nagare, Kiroku | passam a atender o tenant quando o registro diz `active`; o Kura e o Mamori com o produto contratado, o Nagare e o Kiroku com a extensão ligada |
 | Mado | é a tela que o operador usa para chamar o Kanri e o Kagi |
 
-Quem faz o onboarding é um **operador da Kumi**, com token do tenant de plataforma. O Kanri não cria nada dentro dos produtos: com RLS por `tenant_id` (ADR 21), um tenant novo não exige schema, banco nem job em Kura, Nagare ou Kiroku.
+Quem faz o onboarding é um **operador da Kumi**, com token do tenant de plataforma. O Kanri não cria nada dentro dos produtos: com RLS por `tenant_id` (ADR 21), um tenant novo não exige schema, banco nem job em Kura, Mamori, Nagare ou Kiroku.
 
 ## Visão em um diagrama
 
@@ -25,7 +25,7 @@ sequenceDiagram
     participant W as Kanri worker
     participant T as kanri.tenant.v1
     participant G as Kagi
-    participant P as Kura, Nagare, Kiroku
+    participant P as Kura, Mamori, Nagare, Kiroku
 
     Op->>K: POST /kanri/v1/tenants com plano e versão
     K->>DB: tenant em provisioning, evento created, fato de auditoria

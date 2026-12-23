@@ -43,14 +43,18 @@ A borda é o `kumi-gateway`, um Envoy Gateway com três hosts sob o domínio do 
 
 ## O que o cliente instala
 
-O cliente instala o Kagi, o Kura e o Mado, sem o Kanri. O Nagare e o Kiroku são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o cliente escolhe instalar ou não o chart de cada um. Nenhum chart depende do outro.
+O cliente instala o Kagi, o Mado e os produtos que contratou (Kura, Mamori ou os dois), sem o Kanri. O Nagare e o Kiroku são [extensões](/arquitetura/kanri/conceitos/extensoes): vêm com qualquer produto, e o cliente escolhe instalar ou não o chart de cada um. Nenhum chart depende do outro.
 
-No `tenancy.feed: file`, vão o Kura, o Nagare, o Kiroku e o Mado. O Mado leva também `MADO_CONTRACT_SOURCE: file` e fica sem `MADO_UPSTREAM_KANRI_URL`.
+No `tenancy.feed: file`, vão o Kura, o Mamori, o Nagare, o Kiroku e o Mado. O Mado leva também `MADO_CONTRACT_SOURCE: file` e fica sem `MADO_UPSTREAM_KANRI_URL`.
 
 | Sem | O que muda no resto |
 |---|---|
+| Kura | `MADO_UPSTREAM_KURA_URL` vazia. O banco e os tópicos do Kura saem da provisão |
+| Mamori | `MADO_UPSTREAM_MAMORI_URL` vazia. O banco e os tópicos do Mamori saem da provisão |
 | Nagare | `MADO_UPSTREAM_NAGARE_URL` vazia. O banco e os tópicos do Nagare saem do `kumi-provision` |
 | Kiroku | `AUDIT_ACCESS_READS: "off"` em todos os serviços e `MADO_UPSTREAM_KIROKU_URL` vazia. O banco, os buckets e os tópicos do Kiroku saem da provisão |
+
+As variáveis do Mamori estão em [variáveis de instalação](/arquitetura/mamori/visao-geral#variáveis-de-instalação).
 
 Escreva `"off"` com aspas: sem elas o YAML lê `false`, e o serviço recusa o valor.
 
@@ -80,7 +84,7 @@ Os serviços só conhecem o OpenTelemetry Collector, por OTLP. Trocar o destino 
 
 ## Licença
 
-Kura e Nagare só sobem com uma licença válida. Ela é um arquivo assinado pela Kumi, entregue num Secret, e verificado sem rede contra as chaves públicas que o binário embute. No BYOC, o pacote que o Kanri entrega é um zip com `license.jwt` e `tenants.json`. A licença leva o hash dos bytes exatos do arquivo: Kura e Nagare não sobem com um par que não bate. Os dois vão num Secret só, trocado num `apply` só:
+Kura, Mamori e Nagare só sobem com uma licença válida. Ela é um arquivo assinado pela Kumi, entregue num Secret, e verificado sem rede contra as chaves públicas que o binário embute. No BYOC, o pacote que o Kanri entrega é um zip com `license.jwt` e `tenants.json`. A licença leva o hash dos bytes exatos do arquivo: eles não sobem com um par que não bate. Os dois vão num Secret só, trocado num `apply` só:
 
 ```bash
 kubectl create secret generic kumi-license -n kumi --from-file=license.jwt --from-file=tenants.json --dry-run=client -o yaml | kubectl apply -f -
