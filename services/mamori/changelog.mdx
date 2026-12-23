@@ -3,6 +3,44 @@ title: "Changelog"
 description: "Mudanças da API Transaction control, a mais recente primeiro."
 ---
 
+<Update label="2026-12-23 · 2021bc7" description="Contrato 1.0.0, de kumi-blocks/mamori">
+
+### GET /mamori/v1/decisions/&#123;decision_id&#125;
+- :warning: added the optional property `review` to the response with the `200` status
+
+### POST /mamori/v1/policies
+- :warning: added the required property `review_expires_in` to the response with the `201` status
+-  added the new optional request property `review_expires_in`
+
+### GET /mamori/v1/policies/&#123;policy_id&#125;
+- :warning: added the required property `review_expires_in` to the response with the `200` status
+
+### PUT /mamori/v1/policies/&#123;policy_id&#125;/draft
+- :warning: added the required property `review_expires_in` to the response with the `200` status
+-  added the new optional request property `review_expires_in`
+
+### POST /mamori/v1/policies/&#123;policy_id&#125;/publish
+- :warning: added the required property `review_expires_in` to the response with the `200` status
+
+### POST /mamori/v1/policies/&#123;policy_id&#125;/revert
+- :warning: added the required property `review_expires_in` to the response with the `200` status
+
+### GET /mamori/v1/policies/&#123;policy_id&#125;/versions/&#123;version&#125;
+- :warning: added the required property `review_expires_in` to the response with the `200` status
+
+### GET /mamori/v1/reviews
+-  endpoint added
+
+### POST /mamori/v1/reviews/&#123;decision_id&#125;/approve
+-  endpoint added
+
+### POST /mamori/v1/reviews/&#123;decision_id&#125;/refuse
+-  endpoint added
+
+
+**Esta versão quebra compatibilidade.**
+</Update>
+
 <Update label="2026-12-23 · 1a8b8a0" description="Contrato 1.0.0, de kumi-blocks/mamori">
 Só a descrição do contrato mudou: nenhuma rota, campo ou resposta.
 </Update>

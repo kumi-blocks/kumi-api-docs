@@ -15,6 +15,7 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `GET /mamori/v1/policies/{policy_id}/versions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
 | `GET /mamori/v1/policies/{policy_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
 | `GET /mamori/v1/policies` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
+| `GET /mamori/v1/reviews` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016` |
 | `POST /mamori/v1/decisions/{decision_id}/confirm` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0008`, `MAMORI-0009`, `MAMORI-0010` |
 | `POST /mamori/v1/decisions/{decision_id}/release` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0008`, `MAMORI-0009` |
 | `POST /mamori/v1/decisions` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0007`, `KUMI-0008`, `KUMI-0009`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0006`, `MAMORI-0007`, `MAMORI-0010` |
@@ -22,6 +23,8 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `POST /mamori/v1/policies/{policy_id}/publish` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0001`, `MAMORI-0003` |
 | `POST /mamori/v1/policies/{policy_id}/revert` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0001`, `MAMORI-0003` |
 | `POST /mamori/v1/policies` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `KUMI-0017`, `MAMORI-0001`, `MAMORI-0002` |
+| `POST /mamori/v1/reviews/{decision_id}/approve` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0008`, `MAMORI-0009`, `MAMORI-0010`, `MAMORI-0011`, `MAMORI-0012` |
+| `POST /mamori/v1/reviews/{decision_id}/refuse` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0008`, `MAMORI-0009` |
 | `PUT /mamori/v1/contexts/{context}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0003`, `MAMORI-0004`, `MAMORI-0005`, `MAMORI-0006` |
 | `PUT /mamori/v1/policies/{policy_id}/draft` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015`, `KUMI-0016`, `MAMORI-0001`, `MAMORI-0003` |
 
@@ -55,3 +58,5 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `MAMORI-0008` | 409 | Another attempt is current |
 | `MAMORI-0009` | 409 | Decision not open |
 | `MAMORI-0010` | 422 | Amount overflow |
+| `MAMORI-0011` | 409 | A limit that denies does not fit it anymore |
+| `MAMORI-0012` | 403 | Who started a transaction does not approve it |
