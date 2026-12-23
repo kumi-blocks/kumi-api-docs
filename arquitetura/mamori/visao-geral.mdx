@@ -3,7 +3,7 @@ title: "Mamori: visão geral"
 description: "O controle de transações da Kumi: como o Mamori decide, reserva limites e registra, os workers, as tabelas, os escopos e as variáveis de instalação."
 ---
 
-O Mamori (守り, proteção) é o controle de transações da Kumi. Antes de o dinheiro se mover, o sistema do cliente pergunta se a transação pode seguir. As regras e os limites do tenant respondem `allow`, `deny` ou `review`, e o limite fica reservado até o cliente dizer o que aconteceu.
+O Mamori (守り, proteção) é o controle de transações da Kumi. Antes de o dinheiro se mover, o sistema do cliente pergunta se a transação pode seguir. As regras e os limites do tenant respondem `allow`, `deny` ou `review`, e o limite de um `allow` fica reservado até o cliente dizer o que aconteceu. Um `review` espera uma pessoa do tenant.
 
 É um produto por si só, como o [Kura](/arquitetura/kura/visao-geral): um tenant pode contratar os dois ou só um deles. O Mamori não chama o Kura e funciona com qualquer ledger ou gateway.
 
@@ -17,9 +17,10 @@ Quem vai integrar um sistema começa pelo guia [Integrar com o Mamori](/integrac
 |---|---|
 | Avalia cada transação com a política do contexto | Mover dinheiro ou ler saldo |
 | Reserva o valor nos limites e o devolve quando a transação não acontece | Chamar o ledger ou o gateway: quem move o dinheiro é o cliente, e ele conta o que houve |
-| Guarda políticas em versões que não mudam | Aprovar uma decisão em `review`: ela vence sozinha em 24 horas |
+| Guarda políticas em versões que não mudam | Segurar o dinheiro durante uma revisão, que é do ledger do cliente |
+| Mantém a fila de revisões e aplica a resposta de uma pessoa, ou o vencimento do prazo | Avisar quem revisa: ele publica um evento quando uma revisão abre |
 | Grava cada decisão, com as regras e os limites que pesaram | Guardar a trilha de auditoria: ele publica os fatos |
-| Publica as recusas, as revisões e as versões novas | Autenticar pessoas ou apps, que é do [Kagi](/arquitetura/kagi/visao-geral) |
+| Publica as recusas, as revisões, as respostas delas e as versões novas | Autenticar pessoas ou apps, que é do [Kagi](/arquitetura/kagi/visao-geral) |
 
 ## Arquitetura
 
@@ -29,19 +30,19 @@ flowchart LR
     person["Pessoa, pelo console"]
 
     subgraph mamori["core-mamori"]
-        api["API: decisões, políticas e contextos"]
+        api["API: decisões, revisões, políticas e contextos"]
         relay["Worker relay"]
         expiry["Worker expiry"]
         cleanup["Worker cleanup"]
     end
 
     pg[("Postgres: schema base_mamori")]
-    kafka[("Redpanda: mamori.decision.v1, mamori.policy.v1, mamori.audit.v1")]
+    kafka[("Redpanda: mamori.decision.v1, mamori.review.v1, mamori.policy.v1, mamori.audit.v1")]
     kanri["Registro de tenants do Kanri"]
     kagi["Kagi: chaves públicas e revogações"]
 
     app -->|"decide, confirma, libera"| api
-    person -->|"escreve e publica políticas"| api
+    person -->|"escreve e publica políticas, responde revisões"| api
     api --> pg
     relay --> pg
     expiry --> pg
@@ -63,7 +64,7 @@ As linhas pontilhadas são leituras em memória. Uma decisão não chama nenhum 
 | Worker | O que faz | Intervalo |
 |---|---|---|
 | `relay` | Publica o outbox | 1 s |
-| `expiry` | Vence as reservas e as revisões que passaram do prazo e devolve o valor aos limites | 5 s (`MAMORI_EXPIRY_INTERVAL`) |
+| `expiry` | Vence as reservas e as revisões que passaram do prazo. Devolve aos limites o que estava reservado e grava o evento de cada revisão vencida | 5 s (`MAMORI_EXPIRY_INTERVAL`) |
 | `cleanup` | Apaga os pedidos completos e os contadores antigos | 10 min (`MAMORI_CLEANUP_INTERVAL`) |
 
 Um supervisor relê o registro de tenants a cada 5 s (`MAMORI_TENANT_SCAN_INTERVAL`), então um tenant novo é atendido sem reiniciar o processo. Tenants `byoc` e `platform` não têm laço.
@@ -73,7 +74,7 @@ Um supervisor relê o registro de tenants a cada 5 s (`MAMORI_TENANT_SCAN_INTERV
 | Caminho | O que tem |
 |---|---|
 | `internal/policy` | Políticas, versões e contextos. O `domain` compila e avalia as expressões CEL e calcula os períodos |
-| `internal/decision` | Decisões, reservas e contadores. O `domain` tem os estados, e o `upkeep`, os laços de vencimento e limpeza |
+| `internal/decision` | Decisões, revisões, reservas e contadores. O `domain` tem os estados, e o `upkeep`, os laços de vencimento e limpeza |
 | `internal/platform` | Montagem do processo, HTTP, eventos e migrações |
 | `migrations/mamori` | Migrações goose, embutidas no binário |
 
@@ -88,6 +89,7 @@ Um schema `<DATABASE_SCHEMA>_mamori` (padrão `mamori_mamori`), uma vez para tod
 | `contexts` | A política e o modo de cada contexto |
 | `decisions` | Cada decisão, com o estado, o `attempt`, o resultado e as regras que pesaram. Não é apagada |
 | `decision_requests` | A origem, o destino, quem iniciou e o `metadata`. Apagado depois de 90 dias |
+| `decision_reviews` | O que uma pessoa respondeu a cada `attempt` em revisão: a resposta, o motivo, quem e quando. Não é apagada |
 | `decision_reservations` | O que cada decisão ocupa em cada contador. Apagado junto do pedido |
 | `limit_counters` | O reservado e o confirmado de cada limite, por contexto, conta ou grupo e período |
 | `outbox` | Os eventos, antes de o relay publicar |
@@ -101,10 +103,11 @@ A API e os workers usam papéis diferentes no Postgres. O processo não sobe os 
 | Escopo | Permite | Quem | Marca |
 |---|---|---|---|
 | `mamori:decisions:write` | Pedir, confirmar e liberar decisões, ler o resultado e avaliar sem reservar | Só app | `money` |
-| `mamori:decisions:read` | Listar e ler decisões | Pessoa e app | |
+| `mamori:decisions:read` | Listar e ler decisões, e ler a fila de revisões | Pessoa e app | |
 | `mamori:policies:read` | Ler políticas, versões e contextos | Pessoa e app | |
 | `mamori:policies:write` | Criar políticas e mudar rascunhos | Pessoa e app | `step_up` |
 | `mamori:policies:publish` | Publicar, reverter e escolher a política e o modo de um contexto | Só pessoa | `fresh_mfa` |
+| `mamori:reviews:write` | Aprovar e recusar decisões em revisão | Só pessoa | `step_up` |
 
 Com `money`, a rota só aceita token ligado a DPoP. Com `step_up`, uma pessoa prova o segundo fator, a não ser que o tenant o tenha tornado opcional; um app passa. Com `fresh_mfa`, a pessoa precisa ter entrado com o segundo fator nos últimos 10 minutos, em todo tenant.
 
@@ -135,7 +138,7 @@ As que são do Mamori:
 | `DATABASE_MIGRATION_URL` | `DATABASE_URL` | Papel dono das tabelas, usado só pelo `migrate` |
 | `DATABASE_SCHEMA` | `mamori` | Base do nome do schema |
 | `MAMORI_WORKERS` | `relay,expiry,cleanup` | Os laços que o processo roda |
-| `MAMORI_DECISION_TIMEOUT` | `200ms` | Tempo máximo de uma decisão, confirmação ou liberação no banco. Depois disso, `503` `KUMI-0015` |
+| `MAMORI_DECISION_TIMEOUT` | `200ms` | Tempo máximo de uma decisão, confirmação, liberação ou resposta de revisão no banco. Depois disso, `503` `KUMI-0015` |
 | `MAMORI_REQUEST_RETENTION` | `2160h` | Por quanto tempo o pedido completo fica guardado |
 | `MAMORI_EXPIRY_INTERVAL` | `5s` | Intervalo entre duas buscas por reservas vencidas |
 | `MAMORI_EXPIRY_BATCH` | `500` | Máximo de decisões que um tenant vence por busca |
@@ -162,7 +165,7 @@ As que são iguais em toda a Kumi:
 
 O chart preenche as do banco e da licença a partir dos Secrets `mamori-db` e `kumi-license`. A instalação completa está em [BYOC](/implantacao/byoc).
 
-Os tópicos `mamori.decision.v1`, `mamori.policy.v1` e `mamori.audit.v1` são criados pelo provisionamento do ambiente, não pelo Mamori.
+Os tópicos `mamori.decision.v1`, `mamori.review.v1`, `mamori.policy.v1` e `mamori.audit.v1` são criados pelo provisionamento do ambiente, não pelo Mamori.
 
 ### O que acompanhar
 
@@ -175,7 +178,7 @@ Os tópicos `mamori.decision.v1`, `mamori.policy.v1` e `mamori.audit.v1` são cr
 
 <CardGroup cols={2}>
   <Card title="Fluxo de uma decisão" href="/arquitetura/mamori/fluxos/decisao">
-    Do pedido à confirmação, os estados e o que acontece em uma disputa.
+    Do pedido à confirmação, os estados, a revisão e o que acontece em uma disputa.
   </Card>
   <Card title="Políticas e limites" href="/arquitetura/mamori/conceitos/politicas-e-limites">
     Versões, avaliação das regras e como um limite é contado.

@@ -9,13 +9,16 @@ O Mamori grava cada evento no outbox, na mesma transação do fato, e o worker `
 |---|---|---|
 | `mamori.decision.v1` | `mamori.decision.denied.v1` | Uma decisão saiu `deny` |
 | `mamori.decision.v1` | `mamori.decision.review_opened.v1` | Uma decisão saiu `review` |
+| `mamori.review.v1` | `mamori.review.approved.v1` | Uma pessoa aprovou uma revisão |
+| `mamori.review.v1` | `mamori.review.refused.v1` | Uma pessoa recusou uma revisão |
+| `mamori.review.v1` | `mamori.review.expired.v1` | O prazo de uma revisão passou sem resposta |
 | `mamori.policy.v1` | `mamori.policy.published.v1` | Uma versão foi publicada, por publicação ou reversão |
-| `mamori.audit.v1` | `mamori.audit.recorded.v1` | Publicação, reversão, mudança de contexto e recusa |
+| `mamori.audit.v1` | `mamori.audit.recorded.v1` | Publicação, reversão, mudança de contexto, recusa e resposta de uma revisão |
 
 Um `allow` não gera evento. Em `advisory`, o `outcome` é sempre `allow`, então uma recusa que só aparece no `verdict` também não gera.
 
 <Note>
-O [Nagare](/arquitetura/nagare/visao-geral) não tem os tipos do Mamori no catálogo dele, então eles não chegam por webhook. Um sistema sem acesso aos tópicos lê as recusas em `GET /mamori/v1/decisions?verdict=deny`.
+O [Nagare](/arquitetura/nagare/visao-geral) entrega por webhook os tipos de `mamori.decision.v1`, `mamori.review.v1` e `mamori.policy.v1`. O de auditoria fica fora do catálogo dele. Um sistema sem webhooks lê as recusas em `GET /mamori/v1/decisions?verdict=deny` e a resposta de uma revisão em `GET /mamori/v1/decisions/{decision_id}/outcome`.
 </Note>
 
 ## Decisão recusada ou em revisão
@@ -43,9 +46,30 @@ O [Nagare](/arquitetura/nagare/visao-geral) não tem os tipos do Mamori no catá
 }
 ```
 
-Os números vão como texto. O `review_opened` tem os mesmos campos e traz também `expires_at`.
+Os números vão como texto. O `review_opened` tem os mesmos campos e traz também `expires_at`, o prazo para uma pessoa responder.
 
 O `ce_subject` é o `decision_id`, e o `ce_aggregateversion`, o `attempt`. Uma decisão avaliada de novo pode publicar outro evento, com o `attempt` maior.
+
+## Revisão respondida ou vencida
+
+```json mamori.review.approved.v1
+{
+  "decision_id": "0198a2c4-0000-7000-8000-0000000000d4",
+  "attempt": "1",
+  "context": "pix-out",
+  "operation": "pix",
+  "asset": "BRL",
+  "amount": "250000",
+  "resolved_at": "2026-12-22T15:30:00Z",
+  "expires_at": "2026-12-23T15:30:00Z"
+}
+```
+
+Os três tipos têm os mesmos campos, menos `expires_at`: ele só vem no `approved` e diz até quando os limites ficam reservados. `resolved_at` é quando a pessoa respondeu ou, no `expired`, quando o Mamori venceu a revisão, logo depois do prazo.
+
+O `ce_subject` e o `ce_aggregateversion` são os da decisão: o `decision_id` e o `attempt`. O payload não leva o motivo nem quem respondeu. Os dois estão em `GET /mamori/v1/decisions/{decision_id}` e na auditoria.
+
+O evento só avisa. O app lê o resultado da decisão e segue apenas com `outcome` `allow`. Veja [como o seu app fica sabendo](/integracao/mamori/revisoes#como-o-seu-app-fica-sabendo).
 
 ## Versão publicada
 
@@ -69,8 +93,11 @@ O `ce_subject` é o `decision_id`, e o `ce_aggregateversion`, o `attempt`. Uma d
 | `policy.revert` | a política | os mesmos, e a versão que ela repete |
 | `context.change` | o contexto | a política e o modo, novos e anteriores |
 | `decision.deny` | a decisão | o contexto, a versão da política e os códigos que recusaram |
+| `review.approved`, `review.refused` | a decisão | o contexto e a versão da política. O motivo que a pessoa escreveu vai no campo próprio do fato |
 
-Cada fato leva a versão do alvo e quem agiu: o id, o tipo (pessoa ou app) e o IP. O Kiroku só grava os tópicos da configuração dele (`KIROKU_TOPICS`), e o padrão não inclui `mamori.audit.v1`.
+Uma revisão que vence sem resposta não gera fato de auditoria, porque ninguém agiu.
+
+Cada fato leva a versão do alvo e quem agiu: o id, o tipo (pessoa ou app) e o IP. O Kiroku só grava os tópicos da configuração dele (`KIROKU_TOPICS`), e o padrão inclui `mamori.audit.v1`.
 
 ## O que nunca vai em um evento
 

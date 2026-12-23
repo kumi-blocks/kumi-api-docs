@@ -22,6 +22,8 @@ flowchart LR
 
 Toda escrita diz o que o autor leu: `revision` no rascunho, na publicação e no contexto, `published_version` na reversão. Se já mudou, a resposta é `409` `MAMORI-0003`. Repetir uma chamada que já aconteceu devolve o que ela fez.
 
+O prazo das revisões, `review_expires_in`, também faz parte da versão. Sem ele, valem 24 horas. Uma aprovação usa a versão que decidiu, não a que está em vigor.
+
 A versão em vigor é lida dentro da transação de cada decisão. Só as versões compiladas ficam na memória, e uma versão não muda, então nenhuma instância decide com uma política antiga.
 
 ## Como as regras são avaliadas
@@ -67,8 +69,10 @@ Uma janela que atravessa a meia-noite pertence à data em que abriu. Às 02:00 d
 
 | Modo | Avalia | Reserva | Evento de recusa ou revisão |
 |---|---|---|---|
-| `enforce` | sim | só com `allow`, até o teto | sim |
+| `enforce` | sim | com `allow`, até o teto, ou na aprovação de um `review` | sim |
 | `advisory` | sim | sempre, mesmo acima do teto | não |
 | `off` | não | não | não |
+
+Só `enforce` abre revisões. O que uma aprovação reserva está em [a revisão](/arquitetura/mamori/fluxos/decisao#a-revisão).
 
 O modo fica gravado em cada decisão, então a lista de decisões mostra em que modo cada uma foi tomada.
