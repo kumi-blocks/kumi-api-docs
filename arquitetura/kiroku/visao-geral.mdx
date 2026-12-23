@@ -29,6 +29,7 @@ flowchart LR
     KAGI["Kagi"]
     KANRI["Kanri"]
     NAGARE["Nagare"]
+    MAMORI["Mamori"]
   end
   RP[("Redpanda")]
   COL["OTel Collector"]
@@ -52,6 +53,7 @@ flowchart LR
   KAGI -->|"kagi.audit.v1"| RP
   KANRI -->|"kanri.audit.v1"| RP
   NAGARE -->|"nagare.audit.v1"| RP
+  MAMORI -->|"mamori.audit.v1"| RP
   Prod -->|"registro de acesso OTLP"| COL
   COL -->|"kumi.access.v1"| RP
   RP --> ING
@@ -111,7 +113,7 @@ Código por pacote:
 
 <CardGroup cols={2}>
   <Card title="Fatos de mudança">
-    Os produtos gravam o fato no outbox, na mesma transação da mudança. O relay publica no Redpanda. O `ingest` lê estes tópicos por padrão: `kura.ledger.v1`, `kura.asset.v1`, `kura.account.v1`, `kura.holder.v1`, `kura.fee_package.v1`, `kura.transaction.v1`, `kura.hold.v1`, `kura.scheduled_transaction.v1`, `kagi.audit.v1`, `kanri.audit.v1` e `nagare.audit.v1`. `KIROKU_TOPICS` troca a lista. O fechamento diário do Kura (`kura.daily_close.`) é ignorado.
+    Os produtos gravam o fato no outbox, na mesma transação da mudança. O relay publica no Redpanda. O `ingest` lê estes tópicos por padrão: `kura.ledger.v1`, `kura.asset.v1`, `kura.account.v1`, `kura.holder.v1`, `kura.fee_package.v1`, `kura.transaction.v1`, `kura.hold.v1`, `kura.scheduled_transaction.v1`, `kagi.audit.v1`, `kanri.audit.v1`, `nagare.audit.v1` e `mamori.audit.v1`. `KIROKU_TOPICS` troca a lista. O fechamento diário do Kura (`kura.daily_close.`) é ignorado.
   </Card>
   <Card title="Registros de acesso">
     O `kumi-auth` de cada produto escreve um registro de log com `kumi.audit=access`. O Collector filtra só esses registros e os exporta em OTLP/JSON para `kumi.access.v1`. O `access` decodifica o OTLP e grava. O pipeline de referência está em `deploy/otel-collector/access-pipeline.yaml` do repositório.

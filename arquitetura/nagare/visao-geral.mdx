@@ -29,10 +29,11 @@ O Nagare entrega eventos que os produtos publicam. Ele não cria eventos de neg�
 flowchart LR
     subgraph prod["Produtos"]
         kura["Kura"]
+        mamori["Mamori"]
         kiroku["Kiroku"]
     end
 
-    kafka[("Kafka: kura.hold.v1, kura.transaction.v1, kiroku.entry.v1, kiroku.checkpoint.v1")]
+    kafka[("Kafka: kura.hold.v1, kura.transaction.v1, mamori.decision.v1, mamori.review.v1, mamori.policy.v1, kiroku.entry.v1, kiroku.checkpoint.v1")]
 
     subgraph nagare["Nagare"]
         api["API: assinaturas, entregas, eventos"]
@@ -51,6 +52,7 @@ flowchart LR
     kirokuRead["Kiroku"]
 
     kura --> kafka
+    mamori --> kafka
     kiroku --> kafka
     kafka --> ingest
     ingest --> pg
@@ -119,6 +121,9 @@ O catálogo é o arquivo `internal/webhooks/domain/catalog.yaml`. Um tipo que n�
 |---|---|
 | `kura.transaction.created.v1`, `kura.transaction.reversed.v1` | `kura.transaction.v1` |
 | `kura.hold.created.v1`, `kura.hold.committed.v1`, `kura.hold.canceled.v1`, `kura.hold.expired.v1` | `kura.hold.v1` |
+| `mamori.decision.denied.v1`, `mamori.decision.review_opened.v1` | `mamori.decision.v1` |
+| `mamori.review.approved.v1`, `mamori.review.refused.v1`, `mamori.review.expired.v1` | `mamori.review.v1` |
+| `mamori.policy.published.v1` | `mamori.policy.v1` |
 | `kiroku.entry.recorded.v1` | `kiroku.entry.v1` |
 | `kiroku.checkpoint.signed.v1` | `kiroku.checkpoint.v1` |
 | `nagare.subscription.disabled.v1` | nenhum: o Nagare o emite, com `origin: nagare` |
@@ -165,7 +170,7 @@ A API e os workers usam roles diferentes. Os workers `dispatch`, `cleanup` e `re
 |---|---|---|
 | Kanri | Dizer quais tenants existem, em que estado, o que cada um contratou e se o Nagare está ligado | Registro de tenants da `kumi-tenancy`, em memória: `TENANCY_FEED=kafka` (tópico `kanri.tenant.v1`) ou `file` |
 | Kagi | Emitir o token da API | A `kumi-auth` verifica o token com as chaves públicas do Kagi e acompanha a rotação |
-| Kura, Kiroku | Publicar os eventos que o Nagare entrega | Tópicos Kafka do catálogo |
+| Kura, Mamori, Kiroku | Publicar os eventos que o Nagare entrega | Tópicos Kafka do catálogo |
 | Kiroku | Guardar a trilha de auditoria do Nagare | Lê `nagare.audit.v1`. As leituras de `GET /nagare/v1/events` são marcadas como acesso sensível (`x-kumi-audit: sensitive`) para a trilha |
 | `kumi-keys` | Cifrar o segredo de assinatura de cada assinatura | Porta de chaves sobre Vault, arquivo local ou AWS (`KEYS_PROVIDER`) |
 | `kumi-license` | Licença da instalação | O processo não sobe sem uma licença válida com ao menos um produto, que bata com a fonte dos tenants ([o par](/arquitetura/kanri/fluxos/licenciamento)). Vencida, só a criação de assinatura é recusada (`403 KUMI-0017`) |
