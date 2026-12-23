@@ -207,6 +207,7 @@ Nenhuma pessoa consegue aprovar uma decisão em `review` hoje. Para o seu app, `
 Um rascunho com problema é `422` `MAMORI-0001`, e `errors[].field` diz onde. São recusadas:
 
 - a expressão que não compila ou não responde verdadeiro ou falso;
+- a que converte uma constante que não pode ser convertida, como `int("abc")`;
 - a que lê `amount` em uma regra sem `asset`. Um número sozinho não diz a moeda, então a regra precisa dizer. Ela passa a rodar só para esse ativo;
 - a que lê um campo que não existe, como `source.document`;
 - a que pode custar caro demais para avaliar;

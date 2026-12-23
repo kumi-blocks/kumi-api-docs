@@ -172,7 +172,7 @@ A `kumi-auth` faz a segunda trava, independente da do emissor:
 - o `jti` repetido por `(jkt, jti)` é recusado, com memória por réplica;
 - rota cuja permissão está na lista de dinheiro exige token ligado: sem `cnf`, 401 com `WWW-Authenticate: DPoP error="invalid_token"`.
 
-A lista comum de dinheiro fica na `kumi-auth` (`MoneyPermissions`): `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`. O Kagi lê a mesma lista para recusar a emissão. Cada produto soma os escopos que o próprio contrato marca com `money`, como `mamori:decisions:write`, e recusa neles um token sem DPoP.
+A lista comum de dinheiro fica na `kumi-auth` (`MoneyPermissions`): `kura:transactions:write`, `kura:transactions:reverse` e `kura:holds:write`. A ela se somam os escopos que o contrato de um produto marca com `money`, como `mamori:decisions:write`. O Kagi os lê do catálogo e recusa a emissão sem DPoP. O produto recusa um token sem DPoP neles.
 
 ## Segundo fator (MFA)
 

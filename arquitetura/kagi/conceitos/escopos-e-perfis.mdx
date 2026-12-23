@@ -56,7 +56,7 @@ Cada escopo pode ter marcas, que mudam como ele é concedido e usado:
 | Marca | Efeito |
 |---|---|
 | `platform_only` | Não é declarada: é o escopo que não aceita nem pessoa nem app. Só se concede no tenant da plataforma. Fora dele, o catálogo o esconde e a concessão é recusada (`scope_platform_only`, `KAGI-0010`) |
-| `money` | Move dinheiro. O produto exige token ligado a DPoP e `amr` com `mfa`; o Kagi não emite sem DPoP os da [lista comum](/arquitetura/kagi/conceitos/tokens) |
+| `money` | Move dinheiro. O produto exige token ligado a DPoP e `amr` com `mfa`, e o Kagi [não o emite sem DPoP](/arquitetura/kagi/conceitos/tokens#na-emissão) |
 | `step_up` | A API exige de uma pessoa o `mfa` no `amr`; app passa; o tenant com segundo fator desligado é dispensado. O console avisa antes; quem recusa é a API |
 | `fresh_mfa` | A API exige `mfa` de no máximo 10 minutos; app é recusado; vale também no tenant com segundo fator desligado |
 | `separated` | Fica fora de todo profile de sistema e se concede escopo a escopo. Nenhum escopo do catálogo atual usa a marca |
