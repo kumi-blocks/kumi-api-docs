@@ -1,0 +1,86 @@
+---
+title: "Token e DPoP"
+description: "Como pedir o token do Mamori, por que as decisões só aceitam DPoP e o que mudar no cliente pronto em TypeScript ou Go."
+---
+
+Toda chamada ao Mamori leva um token de acesso. O seu servidor o pede com o client ID e o segredo do app, pelo fluxo `client_credentials` do OAuth 2.0.
+
+DPoP (RFC 9449) prende o token a um par de chaves que só o seu servidor tem: cada chamada leva uma assinatura nova, a prova, feita com a chave privada. Um token copiado não serve para quem não tem a chave.
+
+As rotas de `mamori:decisions:write` só aceitam token com DPoP. São as de pedir, confirmar, liberar e avaliar, e a que lê o resultado de uma decisão. Um token pedido com DPoP só é aceito com DPoP, em qualquer rota. Por isso, peça o token com DPoP e assine todas as chamadas.
+
+## O que vai na rede
+
+```http
+POST /api/login/oauth/access_token HTTP/1.1
+Host: auth.kumi.dev
+Content-Type: application/x-www-form-urlencoded
+DPoP: <prova para o endpoint de token>
+
+grant_type=client_credentials&client_id=<client ID>&client_secret=<segredo>&scope=mamori%3Adecisions%3Awrite+mamori%3Adecisions%3Aread&resource=urn%3Akumi%3Amamori
+```
+
+| Campo | O que enviar |
+|---|---|
+| `scope` | Os escopos que o servidor usa, separados por espaço |
+| `resource` | `urn:kumi:mamori`. O token sai só para o Mamori |
+
+Depois, cada chamada leva o token com o esquema `DPoP`, não `Bearer`, e uma prova feita para ela:
+
+```http
+POST /mamori/v1/decisions HTTP/1.1
+Host: api.kumi.dev
+Authorization: DPoP <token>
+DPoP: <prova para esta chamada>
+Idempotency-Key: <chave desta transação>
+```
+
+O formato da prova e as causas de recusa são os mesmos em toda API da Kumi. Estão em [a prova](/integracao/kura/token-e-dpop#a-prova) e [quando o token é recusado](/integracao/kura/token-e-dpop#quando-o-token-é-recusado), no guia do Kura. Você não precisa ter contratado o Kura para usá-los.
+
+## O cliente pronto
+
+O [cliente completo](/integracao/kura/token-e-dpop#o-cliente-completo) desse guia pede e renova o token, assina cada tentativa e repete só o que é seguro repetir. Copie o arquivo da sua linguagem e troque o que está abaixo. O resto serve como está.
+
+<Tabs>
+  <Tab title="TypeScript">
+    Em `kumi.ts`, a lista de escopos:
+
+    ```ts
+    const SCOPES = ["mamori:decisions:write", "mamori:decisions:read"];
+    ```
+
+    O `resource`, dentro de `requestToken`:
+
+    ```ts
+    resource: "urn:kumi:mamori",
+    ```
+
+    E o nome da função, de `callKura` para `callMamori`:
+
+    ```ts
+    export async function callMamori<T>(method: string, path: string, options: CallOptions = {}): Promise<T> {
+    ```
+  </Tab>
+  <Tab title="Go">
+    Em `kumi/kumi.go`, a lista de escopos:
+
+    ```go
+    var scopes = []string{
+    	"mamori:decisions:write",
+    	"mamori:decisions:read",
+    }
+    ```
+
+    E o `resource`, dentro de `readToken`:
+
+    ```go
+    "resource":      {"urn:kumi:mamori"},
+    ```
+  </Tab>
+</Tabs>
+
+Um servidor que usa os dois produtos pede dois tokens, um com cada `resource`.
+
+<Note>
+O cliente faz até 5 tentativas, com espera crescente entre elas. Se o seu pagamento não pode esperar tanto, diminua o número de tentativas e o tempo limite de cada chamada. Quando elas acabam sem resposta, a transação não segue. Veja [Repetição e erros](/integracao/mamori/repeticao-e-erros).
+</Note>

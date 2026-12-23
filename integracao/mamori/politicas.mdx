@@ -1,0 +1,319 @@
+---
+title: "Escrever a política"
+description: "Regras em CEL, o que fazer com um campo que pode faltar, limites por valor e quantidade, períodos, fuso e janela, e como publicar e ligar a um contexto."
+---
+
+Uma política tem **regras**, que olham uma transação por vez, e **limites**, que somam o que já passou. As duas listas são obrigatórias no corpo, e qualquer uma pode ser vazia.
+
+No console, tudo isto está em **Transaction control**: **Policies** para escrever, publicar e reverter, e **Contexts** para ligar uma política a um fluxo. Esta página mostra as mesmas operações pela API, com os campos que o console preenche.
+
+Os ids e as datas dos exemplos são ilustrativos.
+
+## 1. Criar o rascunho
+
+`POST /mamori/v1/policies`, com o escopo `mamori:policies:write`
+
+```json Corpo
+{
+  "name": "Pix de saída",
+  "rules": [
+    {
+      "code": "destino-bloqueado",
+      "description": "O antifraude marcou o destino",
+      "expression": "has(metadata.destination_risk) && metadata.destination_risk == \"high\"",
+      "effect": "deny"
+    }
+  ],
+  "limits": [
+    {
+      "code": "teto-por-pix",
+      "measure": "amount",
+      "asset": "BRL",
+      "period": "transaction",
+      "ceiling": "500000",
+      "on_exceed": "deny"
+    },
+    {
+      "code": "conta-por-dia",
+      "measure": "amount",
+      "asset": "BRL",
+      "period": "day",
+      "timezone": "America/Sao_Paulo",
+      "per": "account",
+      "ceiling": "1000000",
+      "on_exceed": "deny"
+    },
+    {
+      "code": "conta-por-noite",
+      "measure": "amount",
+      "asset": "BRL",
+      "period": "day",
+      "timezone": "America/Sao_Paulo",
+      "window": { "from": "20:00", "to": "06:00" },
+      "per": "account",
+      "ceiling": "100000",
+      "on_exceed": "deny"
+    }
+  ]
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "name": "Pix de saída",
+  "revision": 1,
+  "rules": [
+    {
+      "code": "destino-bloqueado",
+      "description": "O antifraude marcou o destino",
+      "expression": "has(metadata.destination_risk) && metadata.destination_risk == \"high\"",
+      "effect": "deny"
+    }
+  ],
+  "limits": [
+    {
+      "code": "teto-por-pix",
+      "measure": "amount",
+      "asset": "BRL",
+      "period": "transaction",
+      "ceiling": "500000",
+      "on_exceed": "deny"
+    },
+    {
+      "code": "conta-por-dia",
+      "measure": "amount",
+      "asset": "BRL",
+      "period": "day",
+      "timezone": "America/Sao_Paulo",
+      "per": "account",
+      "ceiling": "1000000",
+      "on_exceed": "deny"
+    },
+    {
+      "code": "conta-por-noite",
+      "measure": "amount",
+      "asset": "BRL",
+      "period": "day",
+      "timezone": "America/Sao_Paulo",
+      "window": { "from": "20:00", "to": "06:00" },
+      "per": "account",
+      "ceiling": "100000",
+      "on_exceed": "deny"
+    }
+  ],
+  "created_at": "2026-12-22T13:00:00.000Z",
+  "updated_at": "2026-12-22T13:00:00.000Z"
+}
+```
+
+Esta política recusa um Pix para um destino de risco alto, um Pix acima de R\$ 5.000,00, mais de R\$ 10.000,00 por conta no dia e mais de R\$ 1.000,00 por conta na noite.
+
+Os valores são inteiros na menor unidade do ativo, enviados como texto: `"500000"` são R\$ 5.000,00.
+
+O nome é único na organização e não muda depois. O `code` é único na política, entre regras e limites, e é por ele que a resposta diz o que pesou. Ele começa com letra minúscula e aceita letras minúsculas, números, `_`, `.` e `-`.
+
+Uma política tem até 100 regras e 50 limites.
+
+## 2. Publicar
+
+O rascunho não decide nada. Uma pessoa o publica pelo console, em **Publish**, com o escopo `mamori:policies:publish` e o segundo fator recente.
+
+`POST /mamori/v1/policies/0198a2c4-0000-7000-8000-0000000000f1/publish`
+
+```json Corpo
+{
+  "revision": 1
+}
+```
+
+`revision` é a do rascunho que você leu. Se alguém mudou o rascunho depois disso, a resposta é `409` `MAMORI-0003`: leia de novo antes de publicar.
+
+A resposta traz a versão, que começa em 1 e nunca muda. A próxima decisão de todo contexto que usa a política já usa a versão nova.
+
+## 3. Ligar a um contexto
+
+O contexto é o nome do seu fluxo. Ele escolhe a política e o modo.
+
+`PUT /mamori/v1/contexts/pix-out`
+
+```json Corpo
+{
+  "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "mode": "advisory",
+  "revision": 0
+}
+```
+```json Resposta 200
+{
+  "context": "pix-out",
+  "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "mode": "advisory",
+  "revision": 1,
+  "updated_at": "2026-12-22T13:05:00.000Z"
+}
+```
+
+Envie `revision` 0 em um contexto novo e, depois, a última que você leu. Comece em `advisory`, que observa sem bloquear. A passagem para `enforce` está em [De observar a bloquear](/integracao/mamori/modos).
+
+O nome do contexto usa letras minúsculas, números, `_`, `.`, `:` e `-`, com até 128 caracteres. Os que começam com `kura:` são reservados e respondem `422` `MAMORI-0006`.
+
+Vários contextos podem usar a mesma política. Cada um conta os limites em separado.
+
+## Escrever regras
+
+A expressão é escrita em [CEL](https://cel.dev) e responde verdadeiro ou falso. Verdadeiro aplica o `effect` da regra.
+
+| Variável | Tipo | Pode faltar? |
+|---|---|---|
+| `amount` | inteiro, na menor unidade | não |
+| `asset`, `operation`, `context` | texto | não |
+| `time` | instante, do relógio do Mamori | não |
+| `source.account`, `source.group` | texto | sim |
+| `destination.account`, `destination.group` | texto | sim |
+| `initiator.id` | texto | sim |
+| `metadata.<chave>` | texto | sim |
+
+Todas as regras rodam, e o efeito mais severo vence: `deny`, depois `review`, depois `allow`. Sem regra que se aplique e sem limite estourado, a resposta é `allow`. Uma regra com efeito `allow` só registra que se aplicou: ela não anula um `deny` nem libera um limite.
+
+| Para | Expressão |
+|---|---|
+| Recusar uma operação | `operation == "pix-devolucao"` |
+| Recusar valor alto para conta nova, com `asset` `BRL` | `amount > 200000 && has(metadata.account_age_days) && int(metadata.account_age_days) < 30` |
+| Recusar fora do horário comercial | `time.getHours("America/Sao_Paulo") < 8 \|\| time.getHours("America/Sao_Paulo") >= 18` |
+| Recusar destino em uma lista curta | `has(destination.account) && destination.account in ["conta-7", "conta-9"]` |
+
+Os valores de `metadata` são sempre texto. Para comparar como número, converta com `int()` ou `double()`. Uma chave com hífen se lê com colchetes: `metadata["account-age"]`.
+
+### Um campo que pode faltar
+
+Uma regra que lê um campo ausente é inconclusiva, e o resultado dela é `review`, seja qual for o `effect`. O mesmo vale para uma conversão que falha, como `int(metadata.idade)` quando o valor é `abc`. Um campo que falta nunca vira `allow`.
+
+Decida, em cada regra, o que a ausência quer dizer:
+
+| Expressão, com efeito `deny` | Sem `destination_risk` no pedido |
+|---|---|
+| `metadata.destination_risk == "high"` | `review`: em `enforce`, a transação não segue |
+| `has(metadata.destination_risk) && metadata.destination_risk == "high"` | a regra não se aplica |
+| `!has(metadata.destination_risk) \|\| metadata.destination_risk == "high"` | `deny` |
+
+`has()` testa um campo escrito com ponto. Para uma chave entre colchetes, use `"account-age" in metadata`.
+
+<Warning>
+Nenhuma pessoa consegue aprovar uma decisão em `review` hoje. Para o seu app, `review` é não seguir, como `deny`. Use `review` quando quiser separar as duas causas nos relatórios.
+</Warning>
+
+### O que é conferido ao salvar
+
+Um rascunho com problema é `422` `MAMORI-0001`, e `errors[].field` diz onde. São recusadas:
+
+- a expressão que não compila ou não responde verdadeiro ou falso;
+- a que lê `amount` em uma regra sem `asset`. Um número sozinho não diz a moeda, então a regra precisa dizer. Ela passa a rodar só para esse ativo;
+- a que lê um campo que não existe, como `source.document`;
+- a que pode custar caro demais para avaliar;
+- a que passa de 2.000 caracteres.
+
+## Escrever limites
+
+| Campo | O que diz |
+|---|---|
+| `measure` | `amount` soma os valores, `count` conta as transações |
+| `asset` | Conta só este ativo. Obrigatório com `amount` |
+| `period` | `transaction`, `day`, `week` ou `month` |
+| `per` | Quem tem o teto: cada conta de origem (`account`), cada grupo de origem (`group`) ou o contexto inteiro (`context`) |
+| `timezone` | O fuso do período e da janela, com nome IANA |
+| `window` | As horas do dia em que o limite conta. Opcional |
+| `ceiling` | O máximo aceito. Um total igual ao teto passa. Zero recusa tudo |
+| `on_exceed` | `deny` ou `review` |
+
+Um limite de período `transaction` compara só o valor da própria transação, então ele usa `measure` `amount` e não aceita `per`. Ele só leva `timezone` se tiver janela.
+
+`per` `account` usa o `source.account` do pedido, e `per` `group`, o `source.group`. Use o grupo para somar todas as contas de um cliente. Se o campo não vier, o limite é inconclusivo e o resultado é `review`.
+
+### Período, fuso e janela
+
+O período é do calendário, no fuso do limite. O dia começa à meia-noite, a semana na segunda-feira e o mês no dia 1º. Ele não é uma janela móvel de 24 horas.
+
+Com `window`, o limite só conta e só barra as transações dessas horas. `from` é o primeiro minuto que conta, e `to`, o primeiro que já não conta. Se `to` vem antes de `from`, a janela atravessa a meia-noite, e a madrugada conta no dia em que a janela abriu: das 20:00 às 06:00 é uma noite só.
+
+### Contar quantidade
+
+Para limitar quantas transações uma conta faz por dia, use `count`:
+
+```json Limite
+{
+  "code": "quantidade-por-dia",
+  "measure": "count",
+  "period": "day",
+  "timezone": "America/Sao_Paulo",
+  "per": "account",
+  "ceiling": "50",
+  "on_exceed": "deny"
+}
+```
+
+Sem `asset`, ele conta as transações de todos os ativos.
+
+## Mudar uma política
+
+`PUT /mamori/v1/policies/{policy_id}/draft` troca **todas** as regras e limites do rascunho. Envie as listas inteiras e a `revision` que você leu. A versão em vigor não muda até alguém publicar.
+
+O que já foi usado em um limite depende do que mudou:
+
+| Mudança | O que já contou |
+|---|---|
+| `ceiling`, `on_exceed` ou `description` | continua |
+| `code`, `measure`, `asset`, `period`, `timezone`, `window` ou `per` | começa do zero |
+
+<Warning>
+Trocar o `code` de um limite no meio do dia dá a todas as contas um dia novo. Para mudar o teto, mantenha o resto igual.
+</Warning>
+
+### Voltar a uma versão anterior
+
+`POST /mamori/v1/policies/{policy_id}/revert`
+
+```json Corpo
+{
+  "version": 1,
+  "published_version": 2
+}
+```
+
+O conteúdo da versão 1 é publicado de novo como versão 3. `published_version` é a que está em vigor. Se já for outra, a resposta é `409` `MAMORI-0003`. O rascunho não muda.
+
+`GET /mamori/v1/policies/{policy_id}/versions` lista as versões, com quem publicou e quando.
+
+## Testar sem reservar
+
+`POST /mamori/v1/evaluations` avalia uma transação contra a versão em vigor e os limites de agora, sem reservar nem gravar nada. O corpo é o da [decisão](/integracao/mamori/primeira-decisao), sem `expires_in`. Só um app chama essa rota.
+
+```json Corpo
+{
+  "context": "pix-out",
+  "operation": "pix",
+  "asset": "BRL",
+  "amount": "600000",
+  "source": { "account": "conta-42" }
+}
+```
+```json Resposta 200
+{
+  "outcome": "allow",
+  "verdict": "deny",
+  "mode": "advisory",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "version": 1
+  },
+  "findings": [
+    {
+      "kind": "limit",
+      "code": "teto-por-pix",
+      "effect": "deny",
+      "reason": "exceeded"
+    }
+  ]
+}
+```
+
+Um `allow` aqui não garante a próxima decisão, porque outra transação pode usar o limite antes. Não use essa rota no lugar da decisão. Ela avalia a versão publicada, não o rascunho.

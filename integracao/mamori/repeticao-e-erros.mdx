@@ -1,0 +1,150 @@
+---
+title: "Repetição e erros"
+description: "Como repetir uma decisão sem reservar duas vezes, o que fazer sem resposta, o que acontece quando a reserva vence e como tratar cada erro do Mamori."
+---
+
+Uma chamada pode falhar sem que você saiba se ela foi executada: a rede caiu, ou o tempo acabou. No Mamori, repetir com a mesma `Idempotency-Key` é sempre seguro.
+
+## Repetir uma decisão
+
+Envie a **mesma chave** e o **mesmo pedido**, com uma prova DPoP nova. A resposta depende de como a decisão está:
+
+| A decisão está | A repetição responde |
+|---|---|
+| Reservada, recusada ou em `review` | A mesma resposta, sem reservar de novo |
+| Vencida ou liberada | Uma avaliação nova, com o mesmo `id` e o `attempt` seguinte |
+| Confirmada | `settled` |
+
+Quando a resposta é a que já existia, sem avaliação nova, ela traz o cabeçalho `Idempotent-Replayed: true`.
+
+A mesma chave com outro pedido é `422` `KUMI-0008`. Isso indica um erro no seu código: uma chave nunca serve para duas transações. A chave não vence, e vale por app: outro app pode usar a mesma.
+
+<Warning>
+Repetir uma decisão ainda reservada responde `allow` de novo. O Mamori não sabe se o dinheiro já se moveu entre as duas chamadas. Antes de mover depois de uma repetição, confira no seu ledger ou gateway se a transação já aconteceu. O mais simples é usar nele a mesma chave de idempotência.
+</Warning>
+
+Um `deny` também fica guardado na chave. Se a política mudou e você quer perguntar de novo pela mesma compra, use uma chave nova.
+
+### O attempt
+
+O `attempt` conta quantas vezes o pedido foi avaliado. Confirme e libere sempre com o `attempt` da resposta que você obedeceu. Se outra repetição já abriu uma avaliação nova, a resposta é `409` `MAMORI-0008`. Leia o resultado da decisão para saber o `attempt` atual.
+
+## Quando não há resposta
+
+Um `503` `KUMI-0015` ao pedir uma decisão quer dizer que o Mamori desistiu de esperar. No padrão, uma decisão, uma confirmação ou uma liberação tem 200 ms no banco. Ele não diz nada sobre a transação: nem que ela foi recusada, nem que foi aceita.
+
+<Steps>
+  <Step title="Não siga">
+    Sem um `allow` na mão, o dinheiro não se move. O mesmo vale para uma queda de rede ou um tempo esgotado do seu lado.
+  </Step>
+  <Step title="Repita com a mesma chave">
+    Espere um tempo curto e aleatório, que cresce a cada tentativa. Se a primeira chamada foi gravada, você recebe a resposta dela.
+  </Step>
+  <Step title="Pare no seu prazo">
+    Escolha quanto tempo a sua transação pode esperar. Quando ele acabar, recuse-a ou deixe-a pendente e retome depois com a mesma chave.
+  </Step>
+</Steps>
+
+Se uma chamada sem resposta deixou uma reserva, ela volta ao limite sozinha quando vence. Você não precisa desfazer nada.
+
+Se a confirmação ou a liberação responde `503`, repita até ter resposta. As duas podem ser repetidas à vontade: a segunda recebe a mesma resposta da primeira.
+
+## Quando a reserva vence
+
+Uma reserva vale até `expires_at`: 15 minutos, ou o `expires_in` que você pediu. Depois disso, a decisão vira `expired` e o valor volta ao limite.
+
+| Você faz, depois de `expires_at` | Resposta |
+|---|---|
+| Repete a decisão | Uma avaliação nova, com o `attempt` seguinte. Pode sair outra resposta |
+| Lê o resultado | `none` |
+| Confirma | É aceito, com `late: true` |
+| Libera | A decisão como está. Não há mais o que devolver |
+
+A confirmação atrasada é aceita porque o dinheiro já se moveu. Ela conta no limite do período em que a decisão foi tomada e pode deixar o total acima do teto. Muitas confirmações com `late: true` mostram que o prazo está curto: peça um `expires_in` maior.
+
+<Warning>
+Se o dinheiro se moveu, confirme antes de qualquer outra coisa, mesmo que atrasado. Se você repetir a decisão primeiro, ela abre uma avaliação nova, e a confirmação com o `attempt` antigo é `409` `MAMORI-0008`. Nesse caso, confirme com o `attempt` novo, se ele for `allow`.
+</Warning>
+
+Uma decisão em `review` vence em 24 horas. Repetir o pedido depois disso o avalia de novo.
+
+## Não perder uma confirmação
+
+O caso que mais importa é o processo cair entre mover o dinheiro e confirmar. Trate a confirmação como parte da transação:
+
+1. Antes de perguntar, grave a transação com a chave.
+2. Ao receber `allow`, grave o `id` e o `attempt`.
+3. Ao mover o dinheiro, grave que ele se moveu e que falta confirmar.
+4. Confirme e marque como concluída. Uma tarefa repete as que ficaram sem confirmar.
+
+Para saber como uma decisão está, `GET /mamori/v1/decisions/{decision_id}/outcome` responde só ao app que a pediu, com o escopo `mamori:decisions:write`. Para outro app, a resposta é `404` `KUMI-0005`.
+
+## O formato do erro
+
+Todo erro do Mamori é `application/problem+json`:
+
+```json Erro
+{
+  "type": "https://kumi.dev/errors/MAMORI-0007",
+  "title": "Context without a policy",
+  "status": 422,
+  "code": "MAMORI-0007",
+  "detail": "no policy decides for this context",
+  "instance": "/mamori/v1/decisions",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+}
+```
+
+Decida pelo `code`, nunca pelo `title` ou pelo `detail`, que são texto para pessoas. Registre o `trace_id` no seu log e informe-o ao pedir suporte.
+
+Uma recusa da política não é um erro: ela vem em um `201`, com `outcome` `deny`. Um erro ao pedir a decisão quer dizer que não há decisão, então a transação não segue.
+
+## O que fazer com cada erro
+
+### Repita
+
+Com a mesma chave, o mesmo corpo e uma prova nova.
+
+| Resposta | Como repetir |
+|---|---|
+| Sem resposta, `500` `KUMI-0014` ou `503` `KUMI-0015` | Espere um tempo que cresce a cada tentativa, com variação aleatória |
+| `429` `KUMI-0012`: acima do limite de chamadas | Espere os segundos de `Retry-After`. O limite é da organização, somando todos os apps dela |
+| `409` `KUMI-0009`: a mesma chave ainda está em execução | Espere e repita |
+| `409` `KUMI-0006`: disputa com outra escrita | Nada foi gravado. Espere um tempo curto e aleatório e repita |
+| `401` `KUMI-0002` | Peça outro token e repita uma vez. Se continuar, veja [quando o token é recusado](/integracao/kura/token-e-dpop#quando-o-token-é-recusado) |
+
+### Não repita: corrija
+
+| Resposta | O que significa |
+|---|---|
+| `400` `KUMI-0001` | Campo inválido. `errors[].field` diz qual |
+| `400` `KUMI-0007` | Falta o `Idempotency-Key` |
+| `401` `KUMI-0013` | A sua organização não está ativa |
+| `403` `KUMI-0003` | A sua organização não contratou o Mamori |
+| `403` `KUMI-0004` | O token não tem o escopo da rota, ou é de quem não pode usá-lo: um app em uma rota de publicar, por exemplo |
+| `403` `KUMI-0016` | O uso do Mamori está bloqueado para a sua organização |
+| `403` `KUMI-0017` | A licença da instalação venceu. Só a criação de políticas para: as decisões continuam |
+| `404` `KUMI-0005` | A decisão ou a política não existe, ou a decisão é de outro app |
+| `422` `KUMI-0008` | A chave já foi usada com outro pedido |
+| `422` `MAMORI-0007` | O contexto não tem política ligada. Confira o nome |
+| `422` `MAMORI-0006` | O contexto começa com `kura:`, que é reservado |
+| `422` `MAMORI-0010` | O valor, somado ao que já contou, não cabe em um inteiro de 64 bits |
+
+### Ao confirmar ou liberar
+
+| Resposta | O que significa |
+|---|---|
+| `409` `MAMORI-0008` | O `attempt` não é o atual. Leia o resultado da decisão |
+| `409` `MAMORI-0009` | A decisão não está aberta: foi recusada, está em `review`, já foi liberada ou já foi confirmada com outro valor |
+
+### Ao escrever e publicar políticas
+
+| Resposta | O que significa |
+|---|---|
+| `422` `MAMORI-0001` | O rascunho tem um problema. `errors[].field` diz onde |
+| `409` `MAMORI-0002` | Já existe uma política com esse nome |
+| `409` `MAMORI-0003` | Alguém mudou o recurso depois da sua leitura. Leia de novo e decida |
+| `422` `MAMORI-0004` | A política do contexto não existe |
+| `422` `MAMORI-0005` | A política do contexto nunca foi publicada |
+
+Os códigos de cada rota estão em [Erros do Mamori](/services/mamori/errors).

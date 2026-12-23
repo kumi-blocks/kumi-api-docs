@@ -1,0 +1,114 @@
+---
+title: "De observar a bloquear"
+description: "Os três modos de um contexto e um caminho seguro para ligar o Mamori em um fluxo que já existe, de advisory a enforce."
+---
+
+O modo é do contexto, não da política. A mesma política pode bloquear um fluxo e só observar outro.
+
+| Modo | `outcome` | `verdict` | Limites |
+|---|---|---|---|
+| `enforce` | O da política | O da política | Contam o que foi aceito e nunca passam do teto ao reservar |
+| `advisory` | Sempre `allow` | O que a política faria | Contam todas as transações, mesmo acima do teto |
+| `off` | Sempre `allow` | Sempre `allow` | Não contam |
+
+O seu código é o mesmo nos três: pergunta, obedece ao `outcome` e confirma ou libera. Mudar o modo não pede uma versão nova do seu servidor.
+
+## O caminho
+
+<Steps>
+  <Step title="Ligue em advisory">
+    Publique a política e ligue o contexto com `mode` `advisory`. Coloque no servidor a pergunta, a confirmação e a liberação. Nenhuma transação é recusada pela política.
+  </Step>
+  <Step title="Defina o que fazer sem resposta">
+    `advisory` não protege contra uma falha de rede ou um `503`. Decida o que o seu servidor faz nesse caso antes de pôr a pergunta no caminho do dinheiro. Em `enforce`, sem `allow` a transação não segue.
+  </Step>
+  <Step title="Leia o que seria recusado">
+    Use a lista de decisões, filtrada pelo `verdict`. Deixe passar pelo menos um período inteiro do seu maior limite: um mês, se houver limite mensal.
+  </Step>
+  <Step title="Ajuste a política">
+    Mude o rascunho, publique e observe de novo. Mudar só o teto não perde o que já contou.
+  </Step>
+  <Step title="Passe para enforce">
+    Troque o modo do contexto. A próxima decisão já bloqueia.
+  </Step>
+</Steps>
+
+## Ler o que seria recusado
+
+`GET /mamori/v1/decisions?context=pix-out&verdict=deny`, com o escopo `mamori:decisions:read`
+
+```json Resposta 200
+{
+  "data": [
+    {
+      "id": "0198a2c4-0000-7000-8000-0000000000d3",
+      "context": "pix-out",
+      "operation": "pix",
+      "asset": "BRL",
+      "amount": "120000",
+      "status": "confirmed",
+      "attempt": 1,
+      "outcome": "allow",
+      "verdict": "deny",
+      "mode": "advisory",
+      "policy": {
+        "id": "0198a2c4-0000-7000-8000-0000000000f1",
+        "version": 1
+      },
+      "findings": [
+        {
+          "kind": "limit",
+          "code": "conta-por-noite",
+          "effect": "deny",
+          "reason": "exceeded"
+        }
+      ],
+      "client_id": "gateway-pix",
+      "idempotency_key": "0198a2c4-7d10-7000-8000-0000000000c3",
+      "confirmed_amount": "120000",
+      "late": false,
+      "created_at": "2026-12-22T23:10:00.000Z",
+      "decided_at": "2026-12-22T23:10:00.000Z",
+      "expires_at": "2026-12-22T23:25:00.000Z",
+      "settled_at": "2026-12-22T23:10:02.000Z"
+    }
+  ],
+  "page": {
+    "has_more": false
+  }
+}
+```
+
+A lista vem da mais nova para a mais antiga, com até 200 por página (`limit`, padrão 50). Quando `has_more` é verdadeiro, repita com o `next_cursor` em `cursor` e os mesmos filtros.
+
+Filtre também por `verdict=review`. Um `reason` `inconclusive` mostra um campo que o seu servidor não enviou: corrija antes de bloquear, porque em `enforce` essa transação não segue.
+
+`GET /mamori/v1/decisions/{decision_id}` traz também o `request`, com a origem, o destino, quem iniciou e o `metadata`. Ele fica guardado por 90 dias. A decisão continua depois disso.
+
+## Trocar o modo
+
+No console, em **Transaction control**, abra **Contexts**. A operação é `PUT /mamori/v1/contexts/pix-out`, com o escopo `mamori:policies:publish` e o segundo fator recente
+
+```json Corpo
+{
+  "policy_id": "0198a2c4-0000-7000-8000-0000000000f1",
+  "mode": "enforce",
+  "revision": 1
+}
+```
+
+`revision` é a do contexto que você leu em `GET /mamori/v1/contexts`. Se alguém o mudou depois, a resposta é `409` `MAMORI-0003`.
+
+O que `advisory` contou continua valendo em `enforce`, no mesmo período. Uma conta que já passou do teto no dia é recusada desde a primeira transação. Para não surpreender ninguém, troque no começo de um período ou confira antes quem está acima.
+
+Uma decisão tomada antes da troca segue o seu caminho: confirme ou libere como sempre.
+
+## Voltar atrás
+
+| Problema | O que fazer |
+|---|---|
+| Uma regra ou um teto recusa o que não devia | Reverta a política para a versão anterior. Veja [voltar a uma versão anterior](/integracao/mamori/politicas#voltar-a-uma-versão-anterior) |
+| O fluxo todo precisa seguir | Volte o contexto para `advisory`. Os limites continuam contando |
+| Nada deve ser avaliado | Use `off`. O que passar nesse tempo não conta nos limites |
+
+As três são atos de uma pessoa, com o segundo fator recente, e valem a partir da próxima decisão.

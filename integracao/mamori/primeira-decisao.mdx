@@ -1,0 +1,321 @@
+---
+title: "Primeira decisão"
+description: "Perguntar antes de mover o dinheiro, obedecer ao outcome e confirmar ou liberar, com os corpos, as respostas e um programa completo."
+---
+
+O seu servidor faz três coisas em cada transação: pergunta, obedece e diz o que aconteceu.
+
+```mermaid
+sequenceDiagram
+    participant S as Seu servidor
+    participant M as Mamori
+    participant P as Seu ledger ou gateway
+
+    S->>M: POST /decisions com Idempotency-Key
+    M-->>S: outcome allow, id e attempt
+    S->>P: move o dinheiro
+    alt o dinheiro se moveu
+        S->>M: POST /decisions/id/confirm
+    else não se moveu
+        S->>M: POST /decisions/id/release
+    end
+```
+
+Você precisa de uma política publicada e ligada ao contexto `pix-out`, como em [Escrever a política](/integracao/mamori/politicas). Todas as chamadas levam `Authorization: DPoP` e a prova, como em [Token e DPoP](/integracao/mamori/token-e-dpop). Os ids e as datas são ilustrativos.
+
+## 1. Perguntar
+
+`POST /mamori/v1/decisions`, com o cabeçalho `Idempotency-Key`, que é obrigatório:
+
+```http
+Idempotency-Key: 0198a2c4-7d10-7000-8000-0000000000c1
+```
+
+```json Corpo
+{
+  "context": "pix-out",
+  "operation": "pix",
+  "asset": "BRL",
+  "amount": "15000",
+  "source": { "account": "conta-42", "group": "cliente-7" },
+  "destination": { "account": "conta-99" },
+  "initiator": { "id": "usuario-3" },
+  "metadata": { "destination_risk": "low" }
+}
+```
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000d1",
+  "attempt": 1,
+  "outcome": "allow",
+  "verdict": "allow",
+  "status": "reserved",
+  "mode": "enforce",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "version": 1
+  },
+  "findings": [],
+  "expires_at": "2026-12-22T13:25:00.000Z",
+  "late": false
+}
+```
+
+Use uma chave por transação, gerada e gravada no seu banco antes da primeira tentativa. Guarde junto o `id` e o `attempt` da resposta: a confirmação precisa dos dois.
+
+| Campo | O que enviar |
+|---|---|
+| `context` | O fluxo. Ele escolhe a política |
+| `operation` | O seu nome para o tipo de transação, como `pix` ou `saque` |
+| `asset` e `amount` | O ativo, em maiúsculas, e o valor inteiro na menor unidade, como texto |
+| `source` | De onde o dinheiro sai. Os limites por conta e por grupo contam a origem |
+| `destination`, `initiator` | Para onde vai e quem iniciou. Servem às suas regras |
+| `metadata` | O que as suas regras precisam saber, como uma nota de risco. Até 50 chaves de até 64 bytes, com valores de texto de até 500 caracteres |
+| `expires_in` | Por quantos segundos o valor fica reservado, de 30 a 2678400 (31 dias). O padrão é 900, 15 minutos |
+
+<Warning>
+Não envie dados pessoais. Use os ids do seu sistema em `source`, `destination` e `initiator`, e nunca nome, CPF, email ou chave Pix, nem em `metadata`.
+</Warning>
+
+## 2. Obedecer ao outcome
+
+A resposta é `201` também quando a transação é recusada. Olhe só o `outcome`:
+
+| `outcome` | O que fazer |
+|---|---|
+| `allow` | Siga. Depois confirme ou libere |
+| `deny` | Não siga |
+| `review` | Não siga. Ninguém consegue aprovar uma decisão em `review` hoje |
+| `settled` | Esta transação já foi confirmada. Não a faça de novo |
+| `none` | Nada está reservado. Não siga; repita o pedido de decisão se ainda quiser fazer a transação |
+
+Escreva o código para seguir só com `allow` e parar com qualquer outro valor.
+
+Os outros campos explicam a resposta, mas não mudam o que fazer. O `verdict` diz o que a política achou, e em `advisory` ele pode ser `deny` com `outcome` `allow`. O `findings` lista as regras que se aplicaram e os limites que estouraram:
+
+```json Resposta 201
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000d2",
+  "attempt": 1,
+  "outcome": "deny",
+  "verdict": "deny",
+  "status": "denied",
+  "mode": "enforce",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "version": 1
+  },
+  "findings": [
+    {
+      "kind": "limit",
+      "code": "conta-por-noite",
+      "effect": "deny",
+      "reason": "exceeded"
+    }
+  ],
+  "late": false
+}
+```
+
+<Warning>
+Não mostre o `findings` a quem iniciou a transação. Ele ensina como contornar as suas regras. Guarde-o para a sua equipe.
+</Warning>
+
+## 3. Confirmar ou liberar
+
+Um `allow` ocupa o limite. Diga o que aconteceu assim que souber.
+
+Se o dinheiro se moveu, `POST /mamori/v1/decisions/0198a2c4-0000-7000-8000-0000000000d1/confirm`:
+
+```json Corpo
+{
+  "attempt": 1
+}
+```
+```json Resposta 200
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000d1",
+  "attempt": 1,
+  "outcome": "settled",
+  "verdict": "allow",
+  "status": "confirmed",
+  "mode": "enforce",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "version": 1
+  },
+  "findings": [],
+  "expires_at": "2026-12-22T13:25:00.000Z",
+  "confirmed_amount": "15000",
+  "late": false
+}
+```
+
+Se o valor real foi outro, para mais ou para menos, envie-o em `amount`. O limite conta o valor real, no período em que a decisão foi tomada:
+
+```json Corpo
+{
+  "attempt": 1,
+  "amount": "14250"
+}
+```
+
+Se o dinheiro não se moveu, `POST /mamori/v1/decisions/0198a2c4-0000-7000-8000-0000000000d1/release`, com o mesmo `attempt`. O valor volta ao limite na hora.
+
+```json Corpo
+{
+  "attempt": 1
+}
+```
+
+Um `deny` e um `review` não reservam nada: não há o que confirmar nem liberar.
+
+<Warning>
+Só libere quando tiver certeza de que o dinheiro não se moveu. Se o seu gateway não respondeu, consulte-o antes. Liberar uma transação que aconteceu faz o limite contar menos do que saiu.
+</Warning>
+
+## O programa completo
+
+Usa o cliente de [Token e DPoP](/integracao/mamori/token-e-dpop#o-cliente-pronto). A função `movePix` é onde entra o seu ledger ou gateway.
+
+<Tabs>
+  <Tab title="TypeScript">
+    Rode com `node primeira-decisao.ts`, na mesma pasta do `kumi.ts`.
+
+    ```ts primeira-decisao.ts
+    import { callMamori } from "./kumi.ts";
+
+    interface Decision {
+      id: string;
+      attempt: number;
+      outcome: "allow" | "deny" | "review" | "settled" | "none";
+    }
+
+    interface Pix {
+      key: string;
+      amount: string;
+      account: string;
+      destination: string;
+    }
+
+    async function movePix(pix: Pix): Promise<boolean> {
+      console.log(`Movendo ${pix.amount} de ${pix.account} para ${pix.destination}`);
+      return true;
+    }
+
+    async function pay(pix: Pix): Promise<string> {
+      const decision = await callMamori<Decision>("POST", "/mamori/v1/decisions", {
+        idempotencyKey: pix.key,
+        body: {
+          context: "pix-out",
+          operation: "pix",
+          asset: "BRL",
+          amount: pix.amount,
+          source: { account: pix.account },
+          destination: { account: pix.destination },
+          metadata: { destination_risk: "low" },
+        },
+      });
+      if (decision.outcome === "settled") return "já foi pago";
+      if (decision.outcome !== "allow") return "recusado";
+
+      const moved = await movePix(pix);
+      const action = moved ? "confirm" : "release";
+      await callMamori<Decision>("POST", `/mamori/v1/decisions/${decision.id}/${action}`, {
+        body: { attempt: decision.attempt },
+      });
+      return moved ? "pago" : "não foi pago";
+    }
+
+    const result = await pay({
+      key: "0198a2c4-7d10-7000-8000-0000000000c1",
+      amount: "15000",
+      account: "conta-42",
+      destination: "conta-99",
+    });
+    console.log(result);
+    ```
+  </Tab>
+  <Tab title="Go">
+    Rode com `go run .`, na raiz do módulo `example.com/integracao`.
+
+    ```go main.go
+    package main
+
+    import (
+    	"context"
+    	"fmt"
+    	"log"
+    	"os"
+
+    	"example.com/integracao/kumi"
+    )
+
+    type decision struct {
+    	ID      string `json:"id"`
+    	Attempt int64  `json:"attempt"`
+    	Outcome string `json:"outcome"`
+    }
+
+    type pix struct {
+    	Key, Amount, Account, Destination string
+    }
+
+    func main() {
+    	client, err := kumi.NewClient(os.Getenv("KUMI_CLIENT_ID"), os.Getenv("KUMI_CLIENT_SECRET"))
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	result, err := pay(context.Background(), client, pix{
+    		Key: "0198a2c4-7d10-7000-8000-0000000000c1", Amount: "15000", Account: "conta-42", Destination: "conta-99",
+    	})
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	fmt.Println(result)
+    }
+
+    func movePix(_ context.Context, p pix) (bool, error) {
+    	fmt.Println("Movendo", p.Amount, "de", p.Account, "para", p.Destination)
+    	return true, nil
+    }
+
+    func pay(ctx context.Context, client *kumi.Client, p pix) (string, error) {
+    	var answer decision
+    	if err := client.Call(ctx, "POST", "/mamori/v1/decisions", p.Key, map[string]any{
+    		"context": "pix-out", "operation": "pix", "asset": "BRL", "amount": p.Amount,
+    		"source":      map[string]string{"account": p.Account},
+    		"destination": map[string]string{"account": p.Destination},
+    		"metadata":    map[string]string{"destination_risk": "low"},
+    	}, &answer); err != nil {
+    		return "", err
+    	}
+    	switch answer.Outcome {
+    	case "allow":
+    	case "settled":
+    		return "já foi pago", nil
+    	default:
+    		return "recusado", nil
+    	}
+
+    	moved, err := movePix(ctx, p)
+    	if err != nil {
+    		return "", err
+    	}
+    	action, result := "release", "não foi pago"
+    	if moved {
+    		action, result = "confirm", "pago"
+    	}
+    	path := "/mamori/v1/decisions/" + answer.ID + "/" + action
+    	if err := client.Call(ctx, "POST", path, "", map[string]any{"attempt": answer.Attempt}, nil); err != nil {
+    		return "", err
+    	}
+    	return result, nil
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Rode duas vezes: a segunda responde `settled`, porque a chave é a mesma e a transação já foi confirmada.
+
+O exemplo não trata a falha no meio do caminho. Se o processo cair depois de mover o dinheiro e antes de confirmar, ele precisa saber retomar. É o assunto de [Repetição e erros](/integracao/mamori/repeticao-e-erros).

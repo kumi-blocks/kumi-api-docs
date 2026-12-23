@@ -1,0 +1,54 @@
+---
+title: "Antes de produção"
+description: "A lista para conferir antes de pôr o Mamori no caminho do dinheiro."
+---
+
+Confira cada item antes de passar um contexto para `enforce`.
+
+## App e token
+
+- Cada sistema que move dinheiro tem o próprio app, com `mamori:decisions:write` e só o mais que ele usa.
+- O segredo está em um cofre e não aparece no repositório, em log nem em código que roda no cliente.
+- O token fica na memória e é renovado antes de vencer. Cada tentativa assina uma prova nova.
+- O relógio dos servidores é sincronizado por NTP.
+- Se a sua organização usa a lista de IPs da API, os IPs de saída de todos os servidores estão nela.
+
+## Política
+
+- Toda regra diz o que fazer quando o campo falta.
+- Todo limite tem o fuso certo. Um fuso errado vira o dia na hora errada.
+- Pelo menos duas pessoas têm `mamori:policies:publish`, para uma cobrir a outra numa urgência.
+- A equipe sabe reverter uma versão e voltar um contexto para `advisory`.
+- A lista de decisões não mostra `inconclusive` que você não espera.
+
+## Código
+
+- O servidor segue só com `outcome` `allow`. Qualquer outro valor, erro ou falta de resposta para a transação.
+- Cada transação tem uma chave própria, gravada antes da primeira tentativa.
+- O `id` e o `attempt` são gravados antes de mover o dinheiro.
+- Uma tarefa repete as confirmações e as liberações que ficaram sem resposta.
+- Depois de uma repetição, o servidor confere se o dinheiro já se moveu antes de movê-lo.
+- O `expires_in` cobre o tempo que o seu ledger ou gateway leva para responder.
+- O pedido não leva dados pessoais.
+- Quem iniciou a transação recebe uma mensagem neutra, sem o `findings`.
+
+## Erros
+
+- O código decide pelo `code` do erro.
+- `429` respeita `Retry-After`, e as demais repetições têm limite e espera crescente.
+- O log guarda `code`, `trace_id` e o `id` da decisão, sem o token nem a prova.
+
+## Ensaio
+
+Crie um contexto só para o ensaio, com uma política de tetos baixos em `enforce`, e confira:
+
+- uma transação dentro do teto responde `allow`, e a confirmação responde `settled`;
+- uma transação acima do teto responde `deny`, com o `code` do limite em `findings`;
+- repetir com a mesma chave devolve o mesmo `id` e o cabeçalho `Idempotent-Replayed: true`;
+- liberar devolve o valor: outra transação do mesmo tamanho passa;
+- com `expires_in` 30, confirmar depois de um minuto responde `late: true`;
+- sem um campo que a regra lê, a resposta é `review`, e o servidor não segue.
+
+<Note>
+Decisões não são apagadas. As do ensaio ficam na lista, no contexto de ensaio. Os contextos contam em separado, então o ensaio não gasta o limite dos seus clientes.
+</Note>

@@ -1,0 +1,100 @@
+---
+title: "Integrar com o Mamori"
+description: "O que você vai construir, quem faz o quê, o vocabulário do controle de transações e como criar o app que o seu servidor usa."
+---
+
+O Mamori é o controle de transações da Kumi. Antes de o dinheiro se mover, o seu servidor pergunta se a transação pode seguir. As suas regras e limites respondem, e o valor fica reservado nos limites até você dizer o que aconteceu.
+
+Este guia leva o seu servidor do zero à primeira decisão. No fim você terá uma política publicada, um fluxo de Pix ligado a ela e o código que pergunta, obedece e confirma.
+
+O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger ou gateway, e você não precisa ter contratado outro produto.
+
+## O caminho
+
+<Steps>
+  <Step title="Criar o app">
+    Nesta página: o app dá ao seu servidor um client ID e um segredo.
+  </Step>
+  <Step title="Pedir o token">
+    O servidor troca o segredo por um token de até 5 minutos, ligado a uma chave dele. Veja [Token e DPoP](/integracao/mamori/token-e-dpop).
+  </Step>
+  <Step title="Escrever e publicar a política">
+    As regras, os limites e o fluxo que os usa. Veja [Escrever a política](/integracao/mamori/politicas).
+  </Step>
+  <Step title="Pedir a primeira decisão">
+    Perguntar, obedecer e confirmar ou liberar. Veja [Primeira decisão](/integracao/mamori/primeira-decisao).
+  </Step>
+  <Step title="Tratar repetição e erros">
+    O que repetir, com que chave, e o que fazer sem resposta. Veja [Repetição e erros](/integracao/mamori/repeticao-e-erros).
+  </Step>
+  <Step title="Começar a bloquear">
+    Primeiro observar, depois bloquear. Veja [De observar a bloquear](/integracao/mamori/modos).
+  </Step>
+  <Step title="Ir para produção">
+    Confira a [lista antes de produção](/integracao/mamori/producao).
+  </Step>
+</Steps>
+
+## O vocabulário
+
+| Termo | O que é |
+|---|---|
+| Política (`policy`) | Um conjunto de regras e limites, com nome, rascunho e versões publicadas |
+| Regra (`rule`) | Uma expressão que responde verdadeiro ou falso sobre a transação, com o efeito `allow`, `review` ou `deny` |
+| Limite (`limit`) | Um teto por valor ou por quantidade: por transação, dia, semana ou mês |
+| Contexto (`context`) | O nome de um fluxo seu, como `pix-out`. Ele diz qual política vale e em que modo |
+| Modo (`mode`) | `advisory` observa, `enforce` bloqueia, `off` não avalia nada |
+| Decisão (`decision`) | A resposta a uma transação. Só o campo `outcome` diz o que fazer |
+| Reserva | O valor que uma decisão `allow` ocupa nos limites até ser confirmada, liberada ou vencer |
+| App | A identidade do seu servidor na Kumi |
+
+## Quem faz o quê
+
+| Quem | O que faz | Escopo |
+|---|---|---|
+| O seu app | Pede decisões, confirma, libera e avalia sem reservar | `mamori:decisions:write` |
+| Uma pessoa ou um app | Escreve o rascunho de uma política | `mamori:policies:write` |
+| Uma pessoa, com o segundo fator recente | Publica e reverte políticas, e escolhe a política e o modo de um contexto | `mamori:policies:publish` |
+| Uma pessoa ou um app | Lê políticas, versões e contextos | `mamori:policies:read` |
+| Uma pessoa ou um app | Lê as decisões de todos os apps da organização | `mamori:decisions:read` |
+
+O Mamori separa os dois lados: quem pede a decisão não muda a regra, e nenhuma pessoa pede decisões no lugar do app. Um app que chama uma rota de publicar recebe `403` `KUMI-0004`, mesmo que o rascunho seja dele.
+
+Publicar, reverter e mudar um contexto pedem a sessão de uma pessoa que entrou com o segundo fator nos últimos 10 minutos, em toda organização. Fora disso, a resposta é `401` `KUMI-0002`, e entrar de novo resolve.
+
+## Os endereços
+
+| Para | Endereço |
+|---|---|
+| Pedir o token | `https://auth.kumi.dev/api/login/oauth/access_token` |
+| Chamar o Mamori | `https://api.kumi.dev/mamori/v1` |
+
+Se a Kumi roda na infraestrutura da sua empresa, troque os dois hosts pelos da sua instalação.
+
+A sua organização vem do token. Ela nunca vai no caminho, no corpo ou em um cabeçalho.
+
+## Criar o app
+
+<Steps>
+  <Step title="Abra Apps">
+    No menu do console, em **Access**, abra **Apps** e clique em **Create app**.
+  </Step>
+  <Step title="Dê um nome e escolha os escopos">
+    Use um app por sistema que move dinheiro. Para este guia, marque `mamori:decisions:write` e `mamori:decisions:read`.
+  </Step>
+  <Step title="Guarde o segredo">
+    O **Client secret** aparece uma única vez. Copie-o direto para o cofre de segredos do seu servidor. O **Client ID** continua visível na página do app.
+  </Step>
+</Steps>
+
+<Note>
+Nenhuma pessoa tem `mamori:decisions:write`, porque ele só vale para apps. Quem o dá a um app precisa ter todos os escopos do profile `tenant-admin`. Sem eles, a recusa é `403` `KAGI-0011`: peça a um administrador da organização.
+</Note>
+
+<Warning>
+O segredo fica só no servidor. Não o coloque em aplicativo móvel, em código de navegador, no repositório nem em log. Quem tem o segredo pode agir como o seu app.
+</Warning>
+
+Cada decisão pertence ao app que a pediu: só ele confirma, libera e lê o resultado. Se um serviço pergunta e outro confirma, os dois usam o mesmo app.
+
+O segredo de um app se troca do mesmo jeito em todo produto. Veja [trocar o segredo](/integracao/kura/comece-aqui#trocar-o-segredo).

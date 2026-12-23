@@ -48,6 +48,18 @@
               "integracao/kura/webhooks",
               "integracao/kura/producao"
             ]
+          },
+          {
+            "group": "Integrar com o Mamori",
+            "pages": [
+              "integracao/mamori/comece-aqui",
+              "integracao/mamori/token-e-dpop",
+              "integracao/mamori/politicas",
+              "integracao/mamori/primeira-decisao",
+              "integracao/mamori/repeticao-e-erros",
+              "integracao/mamori/modos",
+              "integracao/mamori/producao"
+            ]
           }
         ]
       },
@@ -89,6 +101,15 @@
               "arquitetura/kura/conceitos/contas-e-lancamentos",
               "arquitetura/kura/conceitos/holds-e-estornos",
               "arquitetura/kura/conceitos/idempotencia-e-paginacao"
+            ]
+          },
+          {
+            "group": "Mamori: controle de transações",
+            "pages": [
+              "arquitetura/mamori/visao-geral",
+              "arquitetura/mamori/fluxos/decisao",
+              "arquitetura/mamori/conceitos/politicas-e-limites",
+              "arquitetura/mamori/conceitos/eventos"
             ]
           },
           {
