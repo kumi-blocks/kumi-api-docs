@@ -18,8 +18,19 @@ Confira cada item antes de passar um contexto para `enforce`.
 - Toda regra diz o que fazer quando o campo falta.
 - Todo limite tem o fuso certo. Um fuso errado vira o dia na hora errada.
 - Pelo menos duas pessoas têm `mamori:policies:publish`, para uma cobrir a outra numa urgência.
+- O `review_expires_in` cabe no horário de quem revisa, com noites e fins de semana.
 - A equipe sabe reverter uma versão e voltar um contexto para `advisory`.
 - A lista de decisões não mostra `inconclusive` que você não espera.
+
+## Revisões
+
+Se a política pode responder `review`:
+
+- Pelo menos duas pessoas têm `mamori:reviews:write` e `mamori:decisions:read`, porque quem iniciou uma transação não a aprova.
+- O pedido leva em `initiator.id` o id da pessoa no Kagi, quando quem inicia também pode aprovar.
+- Alguém olha a fila todos os dias, antes do prazo da política.
+- O servidor guarda a transação pendente, com o `id`, o `attempt` e o `expires_at`, e lê o resultado até ter resposta, mesmo que use webhooks.
+- Se o dinheiro precisa ficar bloqueado durante a espera, quem o bloqueia é o seu ledger. O Mamori só reserva limites.
 
 ## Código
 
@@ -47,7 +58,9 @@ Crie um contexto só para o ensaio, com uma política de tetos baixos em `enforc
 - repetir com a mesma chave devolve o mesmo `id` e o cabeçalho `Idempotent-Replayed: true`;
 - liberar devolve o valor: outra transação do mesmo tamanho passa;
 - com `expires_in` 30, confirmar depois de um minuto responde `late: true`;
-- sem um campo que a regra lê, a resposta é `review`, e o servidor não segue.
+- sem um campo que a regra lê, a resposta é `review`, e o servidor não segue;
+- depois que uma pessoa aprova essa decisão, a leitura do resultado responde `allow`, e o servidor move o dinheiro e confirma;
+- depois que uma pessoa recusa outra, repetir com a mesma chave responde `deny`.
 
 <Note>
 Decisões não são apagadas. As do ensaio ficam na lista, no contexto de ensaio. Os contextos contam em separado, então o ensaio não gasta o limite dos seus clientes.

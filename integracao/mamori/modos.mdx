@@ -7,7 +7,7 @@ O modo é do contexto, não da política. A mesma política pode bloquear um flu
 
 | Modo | `outcome` | `verdict` | Limites |
 |---|---|---|---|
-| `enforce` | O da política | O da política | Contam o que foi aceito e nunca passam do teto ao reservar |
+| `enforce` | O da política ou, depois de uma [revisão](/integracao/mamori/revisoes), o da pessoa | O da política | Contam o que foi aceito. Ao reservar, só a aprovação de uma pessoa passa do teto, e só em um limite com `on_exceed` `review` |
 | `advisory` | Sempre `allow` | O que a política faria | Contam todas as transações, mesmo acima do teto |
 | `off` | Sempre `allow` | Sempre `allow` | Não contam |
 
@@ -21,6 +21,9 @@ O seu código é o mesmo nos três: pergunta, obedece ao `outcome` e confirma ou
   </Step>
   <Step title="Defina o que fazer sem resposta">
     `advisory` não protege contra uma falha de rede ou um `503`. Decida o que o seu servidor faz nesse caso antes de pôr a pergunta no caminho do dinheiro. Em `enforce`, sem `allow` a transação não segue.
+  </Step>
+  <Step title="Prepare as revisões">
+    Se a política pode responder `review`, decida quem responde e em quanto tempo, e trate a espera no seu servidor. Em `advisory`, nenhuma revisão é aberta.
   </Step>
   <Step title="Leia o que seria recusado">
     Use a lista de decisões, filtrada pelo `verdict`. Deixe passar pelo menos um período inteiro do seu maior limite: um mês, se houver limite mensal.
@@ -81,7 +84,7 @@ O seu código é o mesmo nos três: pergunta, obedece ao `outcome` e confirma ou
 
 A lista vem da mais nova para a mais antiga, com até 200 por página (`limit`, padrão 50). Quando `has_more` é verdadeiro, repita com o `next_cursor` em `cursor` e os mesmos filtros.
 
-Filtre também por `verdict=review`. Um `reason` `inconclusive` mostra um campo que o seu servidor não enviou: corrija antes de bloquear, porque em `enforce` essa transação não segue.
+Filtre também por `verdict=review`. Um `reason` `inconclusive` mostra um campo que o seu servidor não enviou: corrija antes de bloquear, porque em `enforce` essa transação espera uma pessoa. Os outros mostram quantas revisões por dia a sua equipe vai receber.
 
 `GET /mamori/v1/decisions/{decision_id}` traz também o `request`, com a origem, o destino, quem iniciou e o `metadata`. Ele fica guardado por 90 dias. A decisão continua depois disso.
 
@@ -101,7 +104,7 @@ No console, em **Transaction control**, abra **Contexts**. A operação é `PUT 
 
 O que `advisory` contou continua valendo em `enforce`, no mesmo período. Uma conta que já passou do teto no dia é recusada desde a primeira transação. Para não surpreender ninguém, troque no começo de um período ou confira antes quem está acima.
 
-Uma decisão tomada antes da troca segue o seu caminho: confirme ou libere como sempre.
+Uma decisão tomada antes da troca segue o seu caminho: confirme ou libere como sempre. Uma revisão aberta continua na fila até alguém responder ou o prazo passar.
 
 ## Voltar atrás
 

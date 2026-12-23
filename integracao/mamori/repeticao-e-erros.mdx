@@ -11,7 +11,7 @@ Envie a **mesma chave** e o **mesmo pedido**, com uma prova DPoP nova. A respost
 
 | A decisão está | A repetição responde |
 |---|---|
-| Reservada, recusada ou em `review` | A mesma resposta, sem reservar de novo |
+| Reservada, recusada ou em `review` | A mesma resposta, sem reservar de novo. Depois que uma pessoa responde a um `review`, é a resposta dela: `allow` ou `deny` |
 | Vencida ou liberada | Uma avaliação nova, com o mesmo `id` e o `attempt` seguinte |
 | Confirmada | `settled` |
 
@@ -23,7 +23,7 @@ A mesma chave com outro pedido é `422` `KUMI-0008`. Isso indica um erro no seu 
 Repetir uma decisão ainda reservada responde `allow` de novo. O Mamori não sabe se o dinheiro já se moveu entre as duas chamadas. Antes de mover depois de uma repetição, confira no seu ledger ou gateway se a transação já aconteceu. O mais simples é usar nele a mesma chave de idempotência.
 </Warning>
 
-Um `deny` também fica guardado na chave. Se a política mudou e você quer perguntar de novo pela mesma compra, use uma chave nova.
+Um `deny` também fica guardado na chave. Se a política mudou e você quer perguntar de novo pela mesma compra, use uma chave nova. A recusa de uma pessoa também é definitiva para a chave: a repetição não abre outra revisão.
 
 ### O attempt
 
@@ -51,7 +51,7 @@ Se a confirmação ou a liberação responde `503`, repita até ter resposta. As
 
 ## Quando a reserva vence
 
-Uma reserva vale até `expires_at`: 15 minutos, ou o `expires_in` que você pediu. Depois disso, a decisão vira `expired` e o valor volta ao limite.
+Uma reserva vale até `expires_at`: 15 minutos, ou o `expires_in` que você pediu. Depois de uma aprovação, ela vale pelo menos 24 horas. Depois disso, a decisão vira `expired` e o valor volta ao limite.
 
 | Você faz, depois de `expires_at` | Resposta |
 |---|---|
@@ -66,7 +66,7 @@ A confirmação atrasada é aceita porque o dinheiro já se moveu. Ela conta no 
 Se o dinheiro se moveu, confirme antes de qualquer outra coisa, mesmo que atrasado. Se você repetir a decisão primeiro, ela abre uma avaliação nova, e a confirmação com o `attempt` antigo é `409` `MAMORI-0008`. Nesse caso, confirme com o `attempt` novo, se ele for `allow`.
 </Warning>
 
-Uma decisão em `review` vence em 24 horas. Repetir o pedido depois disso o avalia de novo.
+Uma decisão em `review` também tem um `expires_at`: o prazo para uma pessoa responder, que é [da política](/integracao/mamori/politicas#o-prazo-das-revisões). Depois dele, a leitura do resultado responde `none`, e confirmar é `409` `MAMORI-0009`, porque ninguém aprovou. Repetir o pedido o avalia de novo e pode abrir outra revisão.
 
 ## Não perder uma confirmação
 
@@ -135,7 +135,18 @@ Com a mesma chave, o mesmo corpo e uma prova nova.
 | Resposta | O que significa |
 |---|---|
 | `409` `MAMORI-0008` | O `attempt` não é o atual. Leia o resultado da decisão |
-| `409` `MAMORI-0009` | A decisão não está aberta: foi recusada, está em `review`, já foi liberada ou já foi confirmada com outro valor |
+| `409` `MAMORI-0009` | A decisão não está aberta: foi recusada, está em `review`, a revisão venceu, já foi liberada ou já foi confirmada com outro valor |
+
+### Ao responder uma revisão
+
+| Resposta | O que significa |
+|---|---|
+| `403` `MAMORI-0012` | Quem aprova é quem iniciou a transação |
+| `409` `MAMORI-0008` | O `attempt` não é o atual. Leia a decisão de novo |
+| `409` `MAMORI-0009` | A revisão venceu, ou já teve outra resposta |
+| `409` `MAMORI-0011` | A aprovação passaria do teto de um limite com `on_exceed` `deny`. A revisão continua aberta |
+
+O que fazer em cada caso está em [Revisões](/integracao/mamori/revisoes#os-erros).
 
 ### Ao escrever e publicar políticas
 

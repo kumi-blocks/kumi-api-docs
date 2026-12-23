@@ -24,6 +24,9 @@ O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger o
   <Step title="Pedir a primeira decisão">
     Perguntar, obedecer e confirmar ou liberar. Veja [Primeira decisão](/integracao/mamori/primeira-decisao).
   </Step>
+  <Step title="Tratar as revisões">
+    O que fazer quando a transação espera uma pessoa. Veja [Revisões](/integracao/mamori/revisoes).
+  </Step>
   <Step title="Tratar repetição e erros">
     O que repetir, com que chave, e o que fazer sem resposta. Veja [Repetição e erros](/integracao/mamori/repeticao-e-erros).
   </Step>
@@ -45,6 +48,7 @@ O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger o
 | Contexto (`context`) | O nome de um fluxo seu, como `pix-out`. Ele diz qual política vale e em que modo |
 | Modo (`mode`) | `advisory` observa, `enforce` bloqueia, `off` não avalia nada |
 | Decisão (`decision`) | A resposta a uma transação. Só o campo `outcome` diz o que fazer |
+| Revisão (`review`) | A espera de uma transação que uma pessoa precisa aprovar ou recusar |
 | Reserva | O valor que uma decisão `allow` ocupa nos limites até ser confirmada, liberada ou vencer |
 | App | A identidade do seu servidor na Kumi |
 
@@ -56,7 +60,8 @@ O Mamori não move dinheiro e não lê saldo. Ele funciona com qualquer ledger o
 | Uma pessoa ou um app | Escreve o rascunho de uma política | `mamori:policies:write` |
 | Uma pessoa, com o segundo fator recente | Publica e reverte políticas, e escolhe a política e o modo de um contexto | `mamori:policies:publish` |
 | Uma pessoa ou um app | Lê políticas, versões e contextos | `mamori:policies:read` |
-| Uma pessoa ou um app | Lê as decisões de todos os apps da organização | `mamori:decisions:read` |
+| Uma pessoa ou um app | Lê as decisões e a fila de revisões de todos os apps da organização | `mamori:decisions:read` |
+| Uma pessoa, com o segundo fator | Aprova ou recusa uma decisão em revisão | `mamori:reviews:write` |
 
 O Mamori separa os dois lados: quem pede a decisão não muda a regra, e nenhuma pessoa pede decisões no lugar do app. Um app que chama uma rota de publicar recebe `403` `KUMI-0004`, mesmo que o rascunho seja dele.
 

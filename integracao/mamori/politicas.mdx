@@ -101,6 +101,7 @@ Os ids e as datas dos exemplos são ilustrativos.
       "on_exceed": "deny"
     }
   ],
+  "review_expires_in": 86400,
   "created_at": "2026-12-22T13:00:00.000Z",
   "updated_at": "2026-12-22T13:00:00.000Z"
 }
@@ -192,15 +193,13 @@ Decida, em cada regra, o que a ausência quer dizer:
 
 | Expressão, com efeito `deny` | Sem `destination_risk` no pedido |
 |---|---|
-| `metadata.destination_risk == "high"` | `review`: em `enforce`, a transação não segue |
+| `metadata.destination_risk == "high"` | `review`: em `enforce`, a transação espera uma pessoa |
 | `has(metadata.destination_risk) && metadata.destination_risk == "high"` | a regra não se aplica |
 | `!has(metadata.destination_risk) \|\| metadata.destination_risk == "high"` | `deny` |
 
 `has()` testa um campo escrito com ponto. Para uma chave entre colchetes, use `"account-age" in metadata`.
 
-<Warning>
-Nenhuma pessoa consegue aprovar uma decisão em `review` hoje. Para o seu app, `review` é não seguir, como `deny`. Use `review` quando quiser separar as duas causas nos relatórios.
-</Warning>
+Em `enforce`, um `review` entra na fila de [revisões](/integracao/mamori/revisoes), e a transação só segue se uma pessoa a aprovar. Use esse efeito para o que alguém da sua equipe vai olhar dentro do prazo. Para o que nunca deve passar, use `deny`.
 
 ### O que é conferido ao salvar
 
@@ -224,11 +223,44 @@ Um rascunho com problema é `422` `MAMORI-0001`, e `errors[].field` diz onde. S�
 | `timezone` | O fuso do período e da janela, com nome IANA |
 | `window` | As horas do dia em que o limite conta. Opcional |
 | `ceiling` | O máximo aceito. Um total igual ao teto passa. Zero recusa tudo |
-| `on_exceed` | `deny` ou `review` |
+| `on_exceed` | O que acontece quando o teto estoura: `deny` recusa, `review` espera uma pessoa |
 
 Um limite de período `transaction` compara só o valor da própria transação, então ele usa `measure` `amount` e não aceita `per`. Ele só leva `timezone` se tiver janela.
 
 `per` `account` usa o `source.account` do pedido, e `per` `group`, o `source.group`. Use o grupo para somar todas as contas de um cliente. Se o campo não vier, o limite é inconclusivo e o resultado é `review`.
+
+### Recusar ou pedir revisão
+
+A diferença entre os dois valores de `on_exceed` continua na hora da aprovação. Uma pessoa pode aprovar uma transação que passa do teto de um limite com `review`. Nenhuma aprovação passa do teto de um limite com `deny`.
+
+Combine os dois para ter uma faixa em que uma pessoa decide:
+
+```json Limites
+[
+  {
+    "code": "conta-por-dia-revisao",
+    "measure": "amount",
+    "asset": "BRL",
+    "period": "day",
+    "timezone": "America/Sao_Paulo",
+    "per": "account",
+    "ceiling": "500000",
+    "on_exceed": "review"
+  },
+  {
+    "code": "conta-por-dia",
+    "measure": "amount",
+    "asset": "BRL",
+    "period": "day",
+    "timezone": "America/Sao_Paulo",
+    "per": "account",
+    "ceiling": "1000000",
+    "on_exceed": "deny"
+  }
+]
+```
+
+Até R\$ 5.000,00 por conta no dia, a transação segue. Daí até R\$ 10.000,00, ela espera uma pessoa. Acima disso, é recusada.
 
 ### Período, fuso e janela
 
@@ -254,15 +286,21 @@ Para limitar quantas transações uma conta faz por dia, use `count`:
 
 Sem `asset`, ele conta as transações de todos os ativos.
 
+## O prazo das revisões
+
+`review_expires_in`, no corpo da política, diz por quantos segundos uma decisão em `review` espera uma pessoa. O mínimo é 300 (5 minutos), e o máximo, 2678400 (31 dias). Sem o campo, são 86400 (24 horas).
+
+O prazo faz parte da versão publicada. Uma revisão já aberta mantém o prazo que recebeu, mesmo que você publique outra versão.
+
 ## Mudar uma política
 
-`PUT /mamori/v1/policies/{policy_id}/draft` troca **todas** as regras e limites do rascunho. Envie as listas inteiras e a `revision` que você leu. A versão em vigor não muda até alguém publicar.
+`PUT /mamori/v1/policies/{policy_id}/draft` troca **todas** as regras e limites do rascunho. Envie as listas inteiras, o `review_expires_in` e a `revision` que você leu. Sem o `review_expires_in`, o prazo volta a 24 horas. A versão em vigor não muda até alguém publicar.
 
 O que já foi usado em um limite depende do que mudou:
 
 | Mudança | O que já contou |
 |---|---|
-| `ceiling`, `on_exceed` ou `description` | continua |
+| `ceiling`, `on_exceed`, `description` ou `review_expires_in` | continua |
 | `code`, `measure`, `asset`, `period`, `timezone`, `window` ou `per` | começa do zero |
 
 <Warning>

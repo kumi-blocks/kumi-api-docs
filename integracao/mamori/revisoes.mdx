@@ -1,0 +1,251 @@
+---
+title: "Revisões"
+description: "O que fazer quando a decisão é review: a fila, como uma pessoa aprova ou recusa, o prazo, o que uma aprovação reserva e como o seu app fica sabendo."
+---
+
+Uma decisão com `outcome` `review` espera uma pessoa da sua organização. Até ela responder, a transação não segue e nada fica reservado nos limites.
+
+```mermaid
+sequenceDiagram
+    participant S as Seu servidor
+    participant M as Mamori
+    participant P as Pessoa que revisa
+
+    S->>M: POST /decisions com Idempotency-Key
+    M-->>S: outcome review, id e attempt
+    P->>M: GET /reviews
+    alt aprova
+        P->>M: POST /reviews/id/approve
+        M->>M: reserva os limites
+    else recusa
+        P->>M: POST /reviews/id/refuse
+    end
+    M-->>S: webhook mamori.review.approved.v1 ou refused.v1
+    S->>M: GET /decisions/id/outcome
+    M-->>S: allow ou deny
+```
+
+Só um contexto em `enforce` abre revisões. Em `advisory`, o `outcome` é sempre `allow`, e o `review` aparece só no `verdict`.
+
+## O que vai para revisão
+
+- Uma regra com efeito `review` que se aplicou.
+- Um limite com `on_exceed` `review` que estourou.
+- Uma regra ou um limite inconclusivo, porque faltou um campo no pedido.
+
+Um `deny` vence um `review`: se os dois aparecem, a decisão é recusada e não vai para a fila.
+
+## Quem responde
+
+| Para | Quem | Escopo |
+|---|---|---|
+| Ler a fila e o que foi pedido | Pessoa ou app | `mamori:decisions:read` |
+| Aprovar e recusar | Só pessoa | `mamori:reviews:write` |
+
+Aprovar e recusar pedem o segundo fator no login, a não ser que a sua organização o tenha tornado opcional. Um app que tenta responder recebe `403` `KUMI-0004`.
+
+### Quem iniciou não aprova
+
+Envie em `initiator.id` o id que a pessoa tem no Kagi, o serviço de identidade da Kumi. É o `sub` do token dela. Se ela tentar aprovar a própria transação, a resposta é `403` `MAMORI-0012`. Recusar, ela pode.
+
+O Mamori compara os dois ids e nada mais. Com um id do seu sistema, ou sem `initiator`, não há o que comparar. Nesse caso, quem confere é o seu processo.
+
+## Ler a fila
+
+`GET /mamori/v1/reviews?context=pix-out`
+
+```json Resposta 200
+{
+  "data": [
+    {
+      "id": "0198a2c4-0000-7000-8000-0000000000d4",
+      "context": "pix-out",
+      "operation": "pix",
+      "asset": "BRL",
+      "amount": "250000",
+      "status": "in_review",
+      "attempt": 1,
+      "outcome": "review",
+      "verdict": "review",
+      "mode": "enforce",
+      "policy": {
+        "id": "0198a2c4-0000-7000-8000-0000000000f1",
+        "version": 2
+      },
+      "findings": [
+        {
+          "kind": "rule",
+          "code": "valor-alto",
+          "effect": "review",
+          "reason": "matched"
+        }
+      ],
+      "client_id": "gateway-pix",
+      "idempotency_key": "0198a2c4-7d10-7000-8000-0000000000c4",
+      "late": false,
+      "created_at": "2026-12-22T14:00:00.000Z",
+      "decided_at": "2026-12-22T14:00:00.000Z",
+      "expires_at": "2026-12-23T14:00:00.000Z"
+    }
+  ],
+  "page": {
+    "has_more": false
+  }
+}
+```
+
+A fila vem da mais antiga para a mais nova, com as revisões de todos os apps da organização. O filtro `context` é opcional, e a paginação é a da [lista de decisões](/integracao/mamori/modos#ler-o-que-seria-recusado). Uma revisão que passou do prazo não aparece, porque ninguém pode mais respondê-la.
+
+Para ver a origem, o destino, quem iniciou e o `metadata`, leia `GET /mamori/v1/decisions/{decision_id}`.
+
+## Aprovar
+
+`POST /mamori/v1/reviews/0198a2c4-0000-7000-8000-0000000000d4/approve`
+
+```json Corpo
+{
+  "attempt": 1,
+  "reason": "O cliente confirmou o Pix por telefone"
+}
+```
+```json Resposta 200
+{
+  "id": "0198a2c4-0000-7000-8000-0000000000d4",
+  "context": "pix-out",
+  "operation": "pix",
+  "asset": "BRL",
+  "amount": "250000",
+  "status": "reserved",
+  "attempt": 1,
+  "outcome": "allow",
+  "verdict": "review",
+  "mode": "enforce",
+  "policy": {
+    "id": "0198a2c4-0000-7000-8000-0000000000f1",
+    "version": 2
+  },
+  "findings": [
+    {
+      "kind": "rule",
+      "code": "valor-alto",
+      "effect": "review",
+      "reason": "matched"
+    }
+  ],
+  "client_id": "gateway-pix",
+  "idempotency_key": "0198a2c4-7d10-7000-8000-0000000000c4",
+  "late": false,
+  "created_at": "2026-12-22T14:00:00.000Z",
+  "decided_at": "2026-12-22T14:00:00.000Z",
+  "expires_at": "2026-12-23T15:30:00.000Z",
+  "review": {
+    "resolution": "approved",
+    "reason": "O cliente confirmou o Pix por telefone",
+    "reviewed_by": "0198a2c4-0000-7000-8000-0000000000a7",
+    "reviewed_at": "2026-12-22T15:30:00.000Z"
+  }
+}
+```
+
+`attempt` é o da decisão que a pessoa leu. `reason` é obrigatório, com até 500 caracteres. Ele fica na decisão e vai para a trilha de auditoria, então não escreva nele dados pessoais.
+
+O `outcome` vira `allow`, e o `verdict` continua `review`: ele diz o que a política achou.
+
+### O que a aprovação reserva
+
+Os limites são reservados só na aprovação, no período em que a decisão foi tomada. Um Pix pedido na segunda e aprovado na terça conta na segunda.
+
+| O limite, com esta transação | A aprovação |
+|---|---|
+| Ainda cabe | Reserva |
+| Passa do teto, com `on_exceed` `review` | Reserva, acima do teto |
+| Passa do teto, com `on_exceed` `deny` | É recusada com `409` `MAMORI-0011`, e a revisão continua aberta |
+
+O `MAMORI-0011` aparece quando outras transações usaram o limite durante a espera. Se uma delas for liberada, a aprovação pode passar depois, dentro do prazo. Se não, recuse a revisão ou deixe-a vencer.
+
+A reserva dura o `expires_in` do pedido, e nunca menos de 24 horas a partir da aprovação, porque o seu app só fica sabendo depois.
+
+## Recusar
+
+`POST /mamori/v1/reviews/{decision_id}/refuse`, com o mesmo corpo. O `outcome` vira `deny`.
+
+A recusa é definitiva para aquela chave: repetir o pedido responde `deny` e não abre outra revisão.
+
+## O prazo
+
+Uma revisão espera até `expires_at`. O prazo é o `review_expires_in` da política: 24 horas por padrão, de 5 minutos a 31 dias. Veja [o prazo das revisões](/integracao/mamori/politicas#o-prazo-das-revisões).
+
+Sem resposta até lá, a transação não segue. O resultado da decisão passa a ser `none`, e responder à revisão é `409` `MAMORI-0009`.
+
+## Como o seu app fica sabendo
+
+Ao receber `review`, grave o `id`, o `attempt` e o `expires_at`, deixe a transação pendente e responda a quem a iniciou. O dinheiro só se move depois de um `outcome` `allow`.
+
+Há dois jeitos de saber da resposta: receber um webhook ou perguntar. Os dois terminam na mesma leitura, `GET /mamori/v1/decisions/{decision_id}/outcome`. A rota pede `mamori:decisions:write` e responde só ao app que pediu a decisão.
+
+| `outcome` | O que aconteceu | O que fazer |
+|---|---|---|
+| `review` | Ninguém respondeu ainda | Espere |
+| `allow` | Uma pessoa aprovou | Mova o dinheiro e confirme, ou libere, com o mesmo `attempt` |
+| `deny` | Uma pessoa recusou | Encerre a transação |
+| `none` | O prazo da revisão passou, ou a reserva de uma aprovação venceu | Encerre a transação, ou peça a decisão de novo com a mesma chave |
+
+### Receber um webhook
+
+O Nagare, a extensão de webhooks da Kumi, entrega estes tipos:
+
+| Tipo | Quando |
+|---|---|
+| `mamori.review.approved.v1` | Uma pessoa aprovou |
+| `mamori.review.refused.v1` | Uma pessoa recusou |
+| `mamori.review.expired.v1` | O prazo passou sem resposta |
+| `mamori.decision.review_opened.v1` | Uma revisão abriu. Serve para avisar quem revisa |
+
+Ele entrega também `mamori.decision.denied.v1` e `mamori.policy.published.v1`. O que cada um leva está em [Eventos do Mamori](/arquitetura/mamori/conceitos/eventos).
+
+Os webhooks funcionam igual em todo produto. O guia do Kura mostra como [ligar o Nagare](/integracao/kura/webhooks#1-ligar-o-nagare), [cadastrar o endpoint](/integracao/kura/webhooks#2-cadastrar-o-endpoint) e [conferir a assinatura](/integracao/kura/webhooks#4-conferir-a-assinatura). Você não precisa ter contratado o Kura para usá-lo.
+
+```json Corpo
+{
+  "specversion": "1.0",
+  "id": "0198a2c4-0000-7000-8000-00000000f004",
+  "source": "/mamori",
+  "type": "mamori.review.approved.v1",
+  "subject": "0198a2c4-0000-7000-8000-0000000000d4",
+  "time": "2026-12-22T15:30:00.000Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "decision_id": "0198a2c4-0000-7000-8000-0000000000d4",
+    "attempt": "1",
+    "context": "pix-out",
+    "operation": "pix",
+    "asset": "BRL",
+    "amount": "250000",
+    "resolved_at": "2026-12-22T15:30:00Z",
+    "expires_at": "2026-12-23T15:30:00Z"
+  }
+}
+```
+
+No evento, o `attempt` vem como texto. Ao confirmar, envie-o como número. O `expires_at` só vem em uma aprovação e diz até quando os limites ficam reservados. O motivo não vai no evento.
+
+O webhook avisa que há uma resposta. Antes de mover o dinheiro, leia o resultado e siga só com `allow`: uma entrega pode atrasar ou chegar mais de uma vez. Se a entrega falhar até o fim das tentativas, a leitura do resultado ainda responde. Por isso, leia também as transações que continuam pendentes depois do `expires_at`.
+
+### Perguntar
+
+Sem webhooks, uma tarefa do seu servidor lê o resultado de cada transação pendente, em intervalos, até a resposta deixar de ser `review`.
+
+Repetir o pedido com a mesma chave também responde como a decisão está. A diferença aparece depois do prazo: a repetição avalia tudo de novo, com o `attempt` seguinte, e pode abrir outra revisão. Para só acompanhar, leia o resultado.
+
+## Os erros
+
+| Resposta | O que significa |
+|---|---|
+| `400` `KUMI-0001` | O `reason` está vazio ou passa de 500 caracteres, ou falta o `attempt` |
+| `403` `MAMORI-0012` | Quem aprova é quem iniciou a transação. Peça a outra pessoa |
+| `404` `KUMI-0005` | A decisão não existe na sua organização |
+| `409` `MAMORI-0008` | A decisão foi avaliada de novo. Leia-a outra vez antes de responder |
+| `409` `MAMORI-0009` | A revisão venceu, ou já teve outra resposta |
+| `409` `MAMORI-0011` | Um limite que recusa não tem mais espaço. A revisão continua aberta |
+
+Repetir a mesma resposta da mesma pessoa é seguro e devolve a decisão como está. Depois de um `503` `KUMI-0015`, repita.

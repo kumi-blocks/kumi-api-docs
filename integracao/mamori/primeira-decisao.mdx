@@ -69,12 +69,13 @@ Use uma chave por transação, gerada e gravada no seu banco antes da primeira t
 | `operation` | O seu nome para o tipo de transação, como `pix` ou `saque` |
 | `asset` e `amount` | O ativo, em maiúsculas, e o valor inteiro na menor unidade, como texto |
 | `source` | De onde o dinheiro sai. Os limites por conta e por grupo contam a origem |
-| `destination`, `initiator` | Para onde vai e quem iniciou. Servem às suas regras |
+| `destination` | Para onde o dinheiro vai. Serve às suas regras |
+| `initiator` | Quem iniciou. Serve às suas regras e, com o id da pessoa no Kagi, impede que ela [aprove a própria transação](/integracao/mamori/revisoes#quem-iniciou-não-aprova) |
 | `metadata` | O que as suas regras precisam saber, como uma nota de risco. Até 50 chaves de até 64 bytes, com valores de texto de até 500 caracteres |
 | `expires_in` | Por quantos segundos o valor fica reservado, de 30 a 2678400 (31 dias). O padrão é 900, 15 minutos |
 
 <Warning>
-Não envie dados pessoais. Use os ids do seu sistema em `source`, `destination` e `initiator`, e nunca nome, CPF, email ou chave Pix, nem em `metadata`.
+Não envie dados pessoais. Use só ids em `source`, `destination` e `initiator`, e nunca nome, CPF, email ou chave Pix, nem em `metadata`.
 </Warning>
 
 ## 2. Obedecer ao outcome
@@ -85,7 +86,7 @@ A resposta é `201` também quando a transação é recusada. Olhe só o `outcom
 |---|---|
 | `allow` | Siga. Depois confirme ou libere |
 | `deny` | Não siga |
-| `review` | Não siga. Ninguém consegue aprovar uma decisão em `review` hoje |
+| `review` | Não siga ainda. Uma pessoa vai aprovar ou recusar. Veja [Revisões](/integracao/mamori/revisoes) |
 | `settled` | Esta transação já foi confirmada. Não a faça de novo |
 | `none` | Nada está reservado. Não siga; repita o pedido de decisão se ainda quiser fazer a transação |
 
@@ -168,7 +169,7 @@ Se o dinheiro não se moveu, `POST /mamori/v1/decisions/0198a2c4-0000-7000-8000-
 }
 ```
 
-Um `deny` e um `review` não reservam nada: não há o que confirmar nem liberar.
+Um `deny` e um `review` não reservam nada: não há o que confirmar nem liberar. Quando uma pessoa aprova um `review`, ele vira `allow` com o mesmo `attempt`, e aí você confirma ou libera.
 
 <Warning>
 Só libere quando tiver certeza de que o dinheiro não se moveu. Se o seu gateway não respondeu, consulte-o antes. Liberar uma transação que aconteceu faz o limite contar menos do que saiu.
@@ -217,6 +218,7 @@ Usa o cliente de [Token e DPoP](/integracao/mamori/token-e-dpop#o-cliente-pronto
         },
       });
       if (decision.outcome === "settled") return "já foi pago";
+      if (decision.outcome === "review") return "em revisão";
       if (decision.outcome !== "allow") return "recusado";
 
       const moved = await movePix(pix);
@@ -294,6 +296,8 @@ Usa o cliente de [Token e DPoP](/integracao/mamori/token-e-dpop#o-cliente-pronto
     	case "allow":
     	case "settled":
     		return "já foi pago", nil
+    	case "review":
+    		return "em revisão", nil
     	default:
     		return "recusado", nil
     	}
@@ -318,4 +322,6 @@ Usa o cliente de [Token e DPoP](/integracao/mamori/token-e-dpop#o-cliente-pronto
 
 Rode duas vezes: a segunda responde `settled`, porque a chave é a mesma e a transação já foi confirmada.
 
-O exemplo não trata a falha no meio do caminho. Se o processo cair depois de mover o dinheiro e antes de confirmar, ele precisa saber retomar. É o assunto de [Repetição e erros](/integracao/mamori/repeticao-e-erros).
+O exemplo para em `review` e não volta para buscar a resposta. O que falta está em [como o seu app fica sabendo](/integracao/mamori/revisoes#como-o-seu-app-fica-sabendo).
+
+Ele também não trata a falha no meio do caminho. Se o processo cair depois de mover o dinheiro e antes de confirmar, ele precisa saber retomar. É o assunto de [Repetição e erros](/integracao/mamori/repeticao-e-erros).
