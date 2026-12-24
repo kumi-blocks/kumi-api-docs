@@ -10,6 +10,7 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `DELETE /v1/apps/{app_id}/secret/previous` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/apps/{app_id}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/branding/logo/{variant}` | `KAGI-0027`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `DELETE /v1/connections/{service}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/identity-domains/{domain}` | `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/identity-providers/{provider_name}` | `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `DELETE /v1/messaging/email` | `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
@@ -22,6 +23,7 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `GET /v1/audit` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0011`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/branding/logo/{variant}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/branding` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `GET /v1/connections` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/identity-domains` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/identity-provider-types` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `GET /v1/identity-providers/{provider_name}` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
@@ -58,9 +60,9 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `POST /v1/recovery/cancel` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/discover` | `KAGI-0016`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/invitation/accept` | `KAGI-0004`, `KAGI-0016`, `KAGI-0019`, `KAGI-0020`, `KAGI-0049`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/sign-in/mfa/confirm` | `KAGI-0016`, `KAGI-0017`, `KAGI-0018`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/sign-in/mfa/confirm` | `KAGI-0016`, `KAGI-0017`, `KAGI-0018`, `KAGI-0057`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/mfa/setup` | `KAGI-0018`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
-| `POST /v1/sign-in/mfa/verify` | `KAGI-0016`, `KAGI-0017`, `KAGI-0018`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `POST /v1/sign-in/mfa/verify` | `KAGI-0016`, `KAGI-0017`, `KAGI-0018`, `KAGI-0057`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/password-change` | `KAGI-0004`, `KAGI-0018`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/password-reset/confirm` | `KAGI-0004`, `KAGI-0016`, `KAGI-0031`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `POST /v1/sign-in/password-reset` | `KAGI-0016`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
@@ -82,6 +84,7 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `PUT /v1/apps/{app_id}/scopes` | `KAGI-0003`, `KAGI-0010`, `KAGI-0011`, `KAGI-0050`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/branding/logo/{variant}` | `KAGI-0027`, `KAGI-0028`, `KAGI-0029`, `KAGI-0030`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/branding` | `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
+| `PUT /v1/connections/{service}` | `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0006`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/identity-providers/{provider_name}` | `KAGI-0011`, `KAGI-0026`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0005`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/ip-allowlist` | `KAGI-0025`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
 | `PUT /v1/messaging/email` | `KAGI-0011`, `KUMI-0001`, `KUMI-0002`, `KUMI-0003`, `KUMI-0004`, `KUMI-0012`, `KUMI-0013`, `KUMI-0014`, `KUMI-0015` |
@@ -146,6 +149,7 @@ Todo erro é `application/problem+json` (RFC 9457). Decida pelo `code`, nunca pe
 | `KAGI-0054` | 409 | The installation's configuration recovers this tenant, not a recovery contact |
 | `KAGI-0055` | 409 | The recovery link does not work yet: the admins of the organization still have time to cancel it |
 | `KAGI-0056` | 401 | The recovery expired, was cancelled or was already used |
+| `KAGI-0057` | 401 | The code was already used; wait for the next one |
 | `KUMI-0001` | 400 | Validation failed |
 | `KUMI-0002` | 401 | Unauthenticated |
 | `KUMI-0003` | 403 | Module not contracted |

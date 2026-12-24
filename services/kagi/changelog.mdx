@@ -3,6 +3,25 @@ title: "Changelog"
 description: "Mudanças da API Identidade, a mais recente primeiro."
 ---
 
+<Update label="2026-12-24 · 84bc9cc" description="Contrato 1.0.0, de kumi-blocks/kagi">
+
+### GET /v1/connections
+-  endpoint added
+
+### DELETE /v1/connections/&#123;service&#125;
+-  endpoint added
+
+### PUT /v1/connections/&#123;service&#125;
+-  endpoint added
+
+### POST /v1/sign-in/mfa/confirm
+- :warning: added the new `KAGI-0057` enum value to the `allOf[subschema #2]/code` response property for the response status `401`
+
+### POST /v1/sign-in/mfa/verify
+- :warning: added the new `KAGI-0057` enum value to the `allOf[subschema #2]/code` response property for the response status `401`
+
+</Update>
+
 <Update label="2026-12-22 · fa107da" description="Contrato 1.0.0, de kumi-blocks/kagi">
 Só a descrição do contrato mudou: nenhuma rota, campo ou resposta.
 </Update>
