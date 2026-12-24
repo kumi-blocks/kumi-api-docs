@@ -51,7 +51,7 @@ O formato `kiroku.v1` é um contrato guardado: mudar qualquer detalhe dele quebr
 | Dado | Onde fica | Por quê |
 |---|---|---|
 | `actor.label`, o nome de exibição | tabela `actor_labels`, juntada na leitura | é dado pessoal e precisa poder ser apagado sem tocar na cadeia |
-| nome do operador da Kumi, `operator.name` | vira o label do ator | o hash e o arquivo guardam só `id`, `role`, `reason`, `mfa` e `approved_by` do operador |
+| nome do operador da Kumi | não é guardado na trilha do cliente, que mostra "Kumi operator" e o id | o cliente precisa ver o ato e poder citá-lo, não saber quem é a pessoa. O hash e o arquivo guardam só `id`, `role`, `reason`, `mfa` e `approved_by` do operador |
 | valores de campos pessoais de um recurso | não são guardados | `details.changes` guarda só o nome do campo pessoal que mudou, como `{"personal": true}` |
 | `id` da entrada | coluna própria | não faz parte do registro hasheado |
 

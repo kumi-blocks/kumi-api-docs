@@ -207,7 +207,7 @@ A política do tenant (`GET` e `PUT /v1/mfa-policy`, escopo `kagi:policies:read`
 | Email | Fora | O Kagi não coloca email no access token nem no id token do console |
 | Como entrou | `amr` | `pwd` ou `fed`, mais `otp` e `mfa` |
 
-O `name` existe para a trilha. A `kumi-auth` o expõe por `auth.ReadActorLabel`, e o Kagi o grava como `actor_label` nos fatos `kagi.audit.recorded.v1` que publica ao Kiroku. O label é o nome de exibição, nunca o email, e nunca vai em cabeçalho de evento nem em fato de domínio. O `sub` continua sendo o identificador do ator.
+O `name` existe para a trilha. A `kumi-auth` o expõe por `auth.ReadActorLabel`, e o Kagi o grava como `actor_label` nos fatos `kagi.audit.recorded.v1` que publica ao Kiroku, menos o de um operador da Kumi na trilha de um cliente. O label é o nome de exibição, nunca o email, e nunca vai em cabeçalho de evento nem em fato de domínio. O `sub` continua sendo o identificador do ator.
 
 ## Descoberta e introspecção
 
