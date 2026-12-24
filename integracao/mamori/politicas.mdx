@@ -156,7 +156,7 @@ O contexto é o nome do seu fluxo. Ele escolhe a política e o modo.
 
 Envie `revision` 0 em um contexto novo e, depois, a última que você leu. Comece em `advisory`, que observa sem bloquear. A passagem para `enforce` está em [De observar a bloquear](/integracao/mamori/modos).
 
-O nome do contexto usa letras minúsculas, números, `_`, `.`, `:` e `-`, com até 128 caracteres. Os que começam com `kura:` são reservados e respondem `422` `MAMORI-0006`.
+O nome do contexto usa letras minúsculas, números, `_`, `.`, `:` e `-`, com até 128 caracteres. Os que começam com `kura:` são os ledgers do Kura, no formato `kura:<id do ledger>`. Só o Kura pede decisões neles, e um app recebe `422` `MAMORI-0006`.
 
 Vários contextos podem usar a mesma política. Cada um conta os limites em separado.
 

@@ -100,7 +100,7 @@ Um schema `<DATABASE_SCHEMA>_mamori` (padrão `mamori_mamori`), uma vez para tod
 | `simulations` | Cada simulação: a cópia do rascunho, o contexto, o modo, o período, o andamento, quem pediu e o relatório. Não é apagada |
 | `outbox` | Os eventos, antes de o relay publicar |
 
-O pedido e as reservas só são apagados quando a decisão não está mais aberta. Um contador é apagado 40 dias depois do começo do período, quando não há nada reservado nele.
+O pedido e as reservas só são apagados quando a decisão não está mais aberta. Um contador é apagado 71 dias depois do começo do período, quando não há nada reservado nele.
 
 A API e os workers usam papéis diferentes no Postgres. O processo não sobe os workers sem `MAMORI_JOBS_DATABASE_URL`, nem com ela igual a `DATABASE_URL`.
 

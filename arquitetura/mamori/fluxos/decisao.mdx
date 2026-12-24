@@ -40,6 +40,7 @@ stateDiagram-v2
     reserved --> confirmed: confirm
     reserved --> released: release
     reserved --> expired: passou de expires_at
+    reserved --> reserved: o Kura refez o pedido
     in_review --> reserved: uma pessoa aprovou
     in_review --> denied: uma pessoa recusou
     in_review --> expired: passou de expires_at
@@ -109,9 +110,29 @@ A mesma resposta da mesma pessoa é uma repetição e não muda nada. Qualquer o
 
 A chave vale por tenant, app e valor, e não vence. O Mamori guarda um hash do pedido junto da decisão: a mesma chave com outro pedido é `422` `KUMI-0008`.
 
+O Kura é a exceção: a tarifa de um lançamento pode mudar entre duas tentativas. Um pedido diferente dele, com a mesma chave, toma o lugar de uma tentativa `reserved`, numa transação de banco só, com `attempt` maior. Uma decisão negada, em revisão ou confirmada não muda, e a resposta traz `other_request`.
+
 Enquanto um pedido roda, a chave fica travada no Postgres. Um segundo pedido com ela recebe `409` `KUMI-0009` na hora, sem esperar.
 
 A decisão também é do app que a pediu. Para outro app, confirmar, liberar e ler o resultado respondem `404` `KUMI-0005`. Uma pessoa com `mamori:reviews:write` responde às revisões de todos os apps do tenant.
+
+## O que aconteceu sem decisão
+
+`POST /decisions/unguarded` registra uma transação que já aconteceu sem uma decisão. Ela entra como `confirmed`, soma nos limites mesmo acima do teto e guarda o que a política teria respondido. O `reason` diz por quê:
+
+| `reason` | Quando |
+|---|---|
+| `observed` | Quem chama só observa, para experimentar uma política |
+| `unavailable` | Quem chama seguiu sem resposta |
+| `superseded` | A tentativa cedeu o lugar a outro pedido da mesma chave, e a transação dela aconteceu |
+
+A soma entra no período de `occurred_at`, que vai de 31 dias atrás até agora. É a única hora que o Mamori aceita de quem chama. A chave é o id da transação, e repetir não soma de novo. Por isso um contador fica guardado por 71 dias depois do início do período: 40 do maior período e 31 do registro atrasado.
+
+## O Kura
+
+O Kura age num tenant só pela conexão que uma pessoa cria no console, com um token `service:kura`. Ele só usa contextos `kura:<id do ledger>`, e nenhum app os usa. Ele não lê o pedido de nenhuma decisão, só a resposta das que ele mesmo pediu. O contrato diz em `x-kumi-service` por que ele pode chamar cada operação.
+
+O Kura tem um limite de requisições próprio por tenant, de 3 vezes a taxa do contrato, para os apps do tenant não pararem o ledger.
 
 ## Reservar sem corrida
 
