@@ -103,7 +103,7 @@ Em **segundo fator**, `Sim` pede a uma pessoa o segundo fator no login, a menos 
 | Escopo | Assunto | Quem chama | Em qual tenant | Segundo fator |
 |---|---|---|---|---|
 | `mamori:decisions:read` | Decisões | Pessoa, App | O próprio | Não |
-| `mamori:decisions:write` | Decisões | App | O próprio | Sim, e token com DPoP |
+| `mamori:decisions:write` | Decisões | App, Serviço Kura | O próprio | Sim, e token com DPoP |
 | `mamori:policies:read` | Políticas | Pessoa, App | O próprio | Não |
 | `mamori:policies:write` | Políticas | Pessoa, App | O próprio | Sim |
 | `mamori:policies:publish` | Políticas | Pessoa | O próprio | Recente |
@@ -135,7 +135,7 @@ Nos contratos acima, estes são os únicos escopos que alcançam o tenant de out
 | Lê e baixa as licenças da organização | Operador da Kumi | `kanri:licenses:read` |
 | Registra e cancela licenças da organização | Operador da Kumi | `kanri:licenses:issue` |
 
-O que um operador muda fica gravado na trilha da Kumi e na do cliente, mesmo com o Kiroku desligado. A sua trilha mostra o ato e o id do operador, não o nome. No console, a página **Kumi's access** mostra esta lista e o que já foi feito.
+O que um operador muda fica gravado na trilha da Kumi e na do cliente, mesmo com o Kiroku desligado. No console, a página **Kumi's access** mostra esta lista e o que já foi feito.
 
 ## Qual serviço chama qual
 
@@ -144,6 +144,7 @@ Um serviço chama a API de outro com a identidade e a chave dele, e só nos esco
 | Quem chama | Quem responde | Para quê |
 |---|---|---|
 | Kanri | Kagi (Identidade) | `kagi:tenants:apply` |
+| Kura | Mamori (Transaction control) | `mamori:decisions:write` |
 | Mado (console) | Kagi (Identidade) | O login: a pessoa ainda não tem token, e o console prova quem ele é com a própria chave |
 
 Depois do login, o console chama os serviços com o token da pessoa, e vale o que ela pode chamar.
