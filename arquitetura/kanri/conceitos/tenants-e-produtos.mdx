@@ -70,7 +70,6 @@ stateDiagram-v2
     suspended --> active: reactivate, com MFA recente
     active --> closed: close e approve, dois operadores
     suspended --> closed: close e approve, dois operadores
-    closed --> [*]: tombstone, 90 dias depois
 ```
 
 | Estado | Produtos | Organização no Kagi |
@@ -86,7 +85,7 @@ Regras de cada transição:
 - **Suspender.** `reason` é `payment`, `fraud` ou `request`, e vale só a partir de `active`. Exige MFA recente. O evento sai na mesma transação da mudança, então os produtos recusam o tenant mesmo que o Kagi esteja fora.
 - **Reativar.** Só a partir de `suspended`, com MFA recente.
 - **Encerrar.** São duas chamadas de operadores diferentes, os dois com MFA recente. `POST .../close` registra o pedido (motivo de 1 a 500 caracteres) e responde 202; `POST .../close/approve` só passa com outro `sub` e dentro de 24 horas. Pedido vencido, ausente ou aprovado pelo mesmo operador responde 409 `KANRI-0004`. Só um pedido aberto por tenant. O encerramento é definitivo e marca `purge_after` para 90 dias depois.
-- **Remover.** 90 dias depois do encerramento, o `worker` publica o tombstone, o tenant sai do registro e some das listas e do `GET`. O Kanri só tira o tenant do registro: apagar os dados dele nos produtos não é feito pelo Kanri.
+- **Remover.** Ainda não existe. Passados os 90 dias, o tenant continua no registro como `closed`, nas listas e no `GET`, e o `worker` avisa e o conta em `kanri_erasure_overdue`. Tirá-lo do registro antes de apagar os dados faria os produtos esquecerem um tenant cujos dados ainda guardam. A remoção coordenada está decidida no ADR 44.
 
 Pedir uma transição que o estado não permite, inclusive repetir a mesma, responde 409 `KANRI-0002`. A idempotência de uma chamada vem da `Idempotency-Key`, não do estado.
 

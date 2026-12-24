@@ -95,15 +95,16 @@ O tipo nunca muda. O Kanri cria a linha `platform` ao subir, sem plano nem ciclo
 
 ## O que o worker faz
 
-O `worker` cria o tópico do registro na partida (compactado, 1 partição) e **recusa subir** se ele existir com outra configuração. Cria também `kanri.audit.v1` se não existir. Depois roda três laços:
+O `worker` cria o tópico do registro na partida (compactado, 1 partição) e **recusa subir** se ele existir com outra configuração. Cria também `kanri.audit.v1` se não existir. Depois roda quatro laços:
 
 | Laço | Intervalo padrão | O que faz |
 |---|---|---|
-| `registry-publish` | 1 s (`KANRI_RELAY_INTERVAL`) | publica o outbox em ordem, sob um lock do Postgres; a cada 30 s (`KANRI_CHECKPOINT_EVERY`) remove do tópico os tenants encerrados há mais de 90 dias e publica o batimento |
+| `registry-publish` | 1 s (`KANRI_RELAY_INTERVAL`) | publica o outbox em ordem, sob um lock do Postgres; a cada 30 s (`KANRI_CHECKPOINT_EVERY`) publica o batimento |
 | `registry-audit` | 10 min (`KANRI_TOPIC_AUDIT_EVERY`) | lê o tópico do início e republica o tenant que falta ou está em outra versão, e repete o tombstone de quem já foi removido |
+| `overdue-erasures` | 10 min (`KANRI_TOPIC_AUDIT_EVERY`) | registra um aviso para cada tenant encerrado há mais de 90 dias cujos dados ninguém confirmou como apagados. Não muda nada |
 | `identity-reconcile` | 1 s (`KANRI_IDENTITY_INTERVAL`) | chama o Kagi para cada tenant cujo estado lá está atrás do desejado |
 
-Um só escritor publica por vez, mesmo com várias réplicas, porque a ordem do tópico de uma partição precisa ser total para o digest do batimento fechar. As métricas `kanri_identity_pending` e `kanri_identity_oldest_pending_seconds` medem o atraso do Kagi.
+Um só escritor publica por vez, mesmo com várias réplicas, porque a ordem do tópico de uma partição precisa ser total para o digest do batimento fechar. As métricas `kanri_identity_pending` e `kanri_identity_oldest_pending_seconds` medem o atraso do Kagi. `kanri_erasure_overdue` e `kanri_erasure_oldest_overdue_seconds` contam os tenants encerrados cujo prazo de 90 dias venceu sem remoção.
 
 Sem `KAGI_URL`, o `worker` avisa e segue: nenhum tenant novo sai de `provisioning`.
 
@@ -122,14 +123,14 @@ O corpo de todo evento é o estado inteiro do tenant (`registry.Record`, da `kum
 | `kanri.tenant.entitlements_updated.v1` | o contrato ou uma extensão mudou e o que os produtos veem também |
 | `kanri.tenant.closed.v1` | o segundo operador aprovou o encerramento |
 | `kanri.tenant.republished.v1` | a conferência do tópico ou `POST /kanri/v1/registry/republish` escreveu o tenant de novo, na mesma versão |
-| `kanri.tenant.removed.v1` | tombstone (valor nulo) 90 dias depois do encerramento |
+| `kanri.tenant.removed.v1` | tombstone (valor nulo) de um tenant removido. O prazo de 90 dias não basta para publicá-lo; hoje só a conferência do tópico o repete para quem já foi removido |
 | `kanri.registry.checkpointed.v1` | o batimento, a cada 30 s: chave `_checkpoint`, com a contagem de tenants e o digest das versões publicadas. Só sai quando o tópico tem a última versão de todo tenant |
 
 O tópico é compactado, com `min.compaction.lag.ms` de 1 hora e `delete.retention.ms` de 7 dias, para um consumidor lento ainda ver o tombstone.
 
 ### Em `kanri.audit.v1`
 
-Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1`. Ele vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. O ato de um operador da Kumi sobre um tenant de cliente vai para as **duas** trilhas, um fato em cada, e leva o bloco `operator` com `sub`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou. Nunca leva e-mail nem telefone. Ações: `tenant.created`, `tenant.activated`, `tenant.suspended`, `tenant.reactivated`, `tenant.contract_changed`, `tenant.close_requested`, `tenant.closed`, `tenant.removed`, `tenant.republished`, `plan.created`, `plan.version_created`, as de extensão e as de licença (`license.registered`, `license.cancelled`, `license.downloaded`). Eventos de licença vão para as duas trilhas.
+Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1`. Ele vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. O ato de um operador da Kumi sobre um tenant de cliente vai para as **duas** trilhas, um fato em cada, e leva o bloco `operator` com `sub`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou. Nunca leva e-mail nem telefone. Ações: `tenant.created`, `tenant.activated`, `tenant.suspended`, `tenant.reactivated`, `tenant.contract_changed`, `tenant.close_requested`, `tenant.closed`, `tenant.republished`, `plan.created`, `plan.version_created`, as de extensão e as de licença (`license.registered`, `license.cancelled`, `license.downloaded`). Eventos de licença vão para as duas trilhas.
 
 Os laços do `worker` agem como `system` `kanri`.
 
